@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import logoImg from './assets/logo.png';
 import {
   Play,
   Pause,
@@ -838,106 +839,17 @@ function evaluateUploadedVideoFrames(
 }
 
 // ============================================================================
-// 4. ADITYA BIRLA LIFESTYLE BRANDS SVG LOGO & THREE-SQUARE INDICATOR
+// 4. ADITYA BIRLA LIFESTYLE BRANDS LOGO & THREE-SQUARE INDICATOR
 // ============================================================================
 
 function AdityaBirlaLogo({ className = 'w-14 h-14', isWatermark = false }) {
-  const uid = isWatermark ? 'wm' : 'hdr';
   return (
-    <svg
-      viewBox="0 0 240 246"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-label="Aditya Birla Lifestyle Brands Official Logo"
-    >
-      <defs>
-        <linearGradient id={`crimsonGrad-${uid}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#991b1b" />
-          <stop offset="100%" stopColor="#7f1d1d" />
-        </linearGradient>
-        <linearGradient id={`orangeGrad-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#f97316" />
-          <stop offset="100%" stopColor="#c2410c" />
-        </linearGradient>
-        <linearGradient id={`goldGrad-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#fde047" />
-          <stop offset="100%" stopColor="#eab308" />
-        </linearGradient>
-        <clipPath id={`sunBoxClip-${uid}`}>
-          <rect x="12" y="42" width="216" height="140" />
-        </clipPath>
-      </defs>
-
-      {/* Solid Obsidian Card Background */}
-      <rect width="240" height="246" rx={isWatermark ? '18' : '6'} fill="#060608" />
-
-      {/* Top ADITYA BIRLA Wordmark with Crisp Crimson Fill & Subtle Inner Highlight */}
-      <text
-        x="120"
-        y="31"
-        textAnchor="middle"
-        fill="#a31616"
-        stroke="#dc2626"
-        strokeWidth="0.45"
-        fontFamily="'Arial Narrow', 'Helvetica Neue', Arial, sans-serif"
-        fontWeight="900"
-        fontSize="24.5"
-        letterSpacing="1.8"
-      >
-        ADITYA BIRLA
-      </text>
-      {/* Signature White Counter Triangle Inside the Leading 'A' */}
-      <polygon points="18.2,24.5 22.8,24.5 20.5,19.2" fill="#ffffff" />
-
-      {/* Faceted Rising Sun Geometric Emblem */}
-      <g clipPath={`url(#sunBoxClip-${uid})`}>
-        {/* Deep Crimson Base */}
-        <rect x="12" y="42" width="216" height="140" fill={`url(#crimsonGrad-${uid})`} />
-
-        {/* Upper Left & Right Diagonal Sunburst Rays */}
-        <polygon points="12,42 120,182 12,118" fill={`url(#orangeGrad-${uid})`} />
-        <polygon points="228,42 120,182 228,118" fill={`url(#orangeGrad-${uid})`} />
-
-        {/* Upper Inner Facets */}
-        <polygon points="12,42 120,42 120,182" fill="#b91c1c" />
-        <polygon points="120,42 228,42 120,182" fill="#ea580c" />
-
-        {/* Central Peak Triangle Split (Crimson Left / Gold Right) */}
-        <polygon points="120,44 52,182 120,182" fill="#991b1b" />
-        <polygon points="120,44 188,182 120,182" fill={`url(#goldGrad-${uid})`} />
-
-        {/* Lower Rising Sun Semicircle */}
-        <path d="M 52,182 A 68,68 0 0,1 188,182 Z" fill="#dc2626" />
-
-        {/* Alternating Faceted Sunbeams Inside Horizon Semicircle */}
-        <path d="M 120,182 L 52,182 A 68,68 0 0,1 72,134 Z" fill={`url(#goldGrad-${uid})`} />
-        <path d="M 120,182 L 72,134 A 68,68 0 0,1 120,114 Z" fill="#ea580c" />
-        <path d="M 120,182 L 120,114 A 68,68 0 0,1 168,134 Z" fill="#991b1b" />
-        <path d="M 120,182 L 168,134 A 68,68 0 0,1 188,182 Z" fill="#f59e0b" />
-
-        {/* Lower Left & Right Golden Horizon Corner Wedges */}
-        <polygon points="12,118 72,182 12,182" fill={`url(#goldGrad-${uid})`} />
-        <polygon points="228,118 168,182 228,182" fill={`url(#goldGrad-${uid})`} />
-      </g>
-
-      {/* Crisp Frame Around Sun Emblem */}
-      <rect x="12" y="42" width="216" height="140" fill="none" stroke="#991b1b" strokeWidth="1.5" />
-
-      {/* Bottom Crimson LIFESTYLE BRANDS Plate */}
-      <rect x="12" y="190" width="216" height="44" fill={`url(#crimsonGrad-${uid})`} stroke="#b91c1c" strokeWidth="1" />
-      <text
-        x="120"
-        y="219"
-        textAnchor="middle"
-        fill="#ffffff"
-        fontFamily="'Helvetica Neue', Arial, sans-serif"
-        fontWeight="800"
-        fontSize="19"
-        letterSpacing="1.3"
-      >
-        LIFESTYLE BRANDS
-      </text>
-    </svg>
+    <img
+      src={logoImg}
+      alt={isWatermark ? '' : 'Aditya Birla Lifestyle Brands Logo'}
+      aria-hidden={isWatermark || undefined}
+      className={`${className} object-contain select-none ${isWatermark ? 'rounded-xl' : 'rounded-md'}`}
+    />
   );
 }
 
@@ -1560,36 +1472,36 @@ Respond in strict JSON:
   const theme = STATUS_THEMES[activeColor];
 
   return (
-    <div className="relative min-h-screen bg-slate-950 text-slate-100 p-3 sm:p-5 font-sans overflow-x-hidden">
+    <div className="relative min-h-screen bg-slate-950 text-slate-100 p-2.5 sm:p-4 lg:p-5 font-sans overflow-x-hidden">
       {/* Subtle Centered Brand Watermark Background across Main Screen */}
       <div className="fixed inset-0 pointer-events-none z-0 flex items-center justify-center overflow-hidden">
-        <div className="absolute w-[620px] h-[620px] rounded-full bg-amber-600/10 blur-[140px]" />
-        <AdityaBirlaLogo className="w-[360px] h-[360px] sm:w-[460px] sm:h-[460px] opacity-[0.07]" isWatermark={true} />
+        <div className="absolute w-[320px] h-[320px] sm:w-[620px] sm:h-[620px] rounded-full bg-amber-600/10 blur-[100px] sm:blur-[140px]" />
+        <AdityaBirlaLogo className="w-[240px] h-[240px] sm:w-[420px] sm:h-[420px] opacity-[0.07]" isWatermark={true} />
       </div>
 
-      <div className="relative z-10 max-w-[1550px] mx-auto space-y-4">
+      <div className="relative z-10 max-w-[1550px] mx-auto space-y-3 sm:space-y-4">
         {/* =====================================================================
             TOP HEADER & MODE SWITCHER
            ===================================================================== */}
-        <header className="bg-slate-900/95 backdrop-blur-md border border-slate-800/90 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shadow-xl">
-          <div className="flex items-center gap-4">
-            <div className="shrink-0 p-1 bg-black rounded-lg border border-red-800/60 shadow-[0_0_24px_rgba(220,38,38,0.28)]">
-              <AdityaBirlaLogo className="w-14 h-14 sm:w-16 sm:h-16" />
+        <header className="bg-slate-900/95 backdrop-blur-md border border-slate-800/90 rounded-xl p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 sm:gap-4 shadow-xl">
+          <div className="flex items-center gap-3 sm:gap-4">
+            <div className="shrink-0 p-1 bg-white rounded-lg border border-red-700/60 shadow-[0_0_20px_rgba(220,38,38,0.25)]">
+              <AdityaBirlaLogo className="w-11 h-11 sm:w-14 sm:h-14" />
             </div>
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-base sm:text-xl font-black tracking-wide text-white">
+            <div className="min-w-0 space-y-0.5 sm:space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-sm sm:text-xl font-black tracking-wide text-white truncate">
                   NVA-Monetering system
                 </h1>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-[11px] sm:text-xs text-slate-400 leading-snug">
                 NVA Process Compliance, Ergonomics &amp; Mismatch Detection Suite
               </p>
             </div>
           </div>
 
           {/* Mode Toggle + Report Button */}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs">
             <button
               onClick={() => {
                 setMode('DEMO');
@@ -1603,14 +1515,14 @@ Respond in strict JSON:
                 setTrainerTime(0);
                 setCurrentFinding(evaluateDemoFrame(0));
               }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold border transition ${
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg font-bold border transition ${
                 mode === 'DEMO'
                   ? 'bg-emerald-600 text-white border-emerald-400'
                   : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              Live Demo
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>Live Demo</span>
             </button>
 
             <button
@@ -1623,14 +1535,14 @@ Respond in strict JSON:
                 setMistakeHistory([]);
                 setShowFinalReport(false);
               }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold border transition ${
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg font-bold border transition ${
                 mode === 'UPLOAD'
                   ? 'bg-indigo-600 text-white border-indigo-400'
                   : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
               }`}
             >
-              <Video className="w-3.5 h-3.5" />
-              Upload Custom Videos
+              <Video className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Upload Videos</span>
             </button>
 
             <button
@@ -1638,23 +1550,23 @@ Respond in strict JSON:
                 setKeyDraft(geminiApiKey);
                 setShowKeyModal(true);
               }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold border transition ${
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg font-bold border transition ${
                 geminiApiKey.trim()
                   ? 'bg-cyan-600/20 text-cyan-300 border-cyan-500/60 hover:bg-cyan-600/30'
                   : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
               }`}
               title="Optional: Add Gemini API Key for deep AI semantic analysis of fabric, hands & body language"
             >
-              <KeyRound className="w-3.5 h-3.5 text-cyan-400" />
-              {geminiApiKey.trim() ? 'AI Vision Ready' : 'AI Vision Key'}
+              <KeyRound className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+              <span className="truncate">{geminiApiKey.trim() ? 'AI Vision Ready' : 'AI Vision Key'}</span>
             </button>
 
             <button
               onClick={() => setShowFinalReport((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition"
             >
-              <FileText className="w-3.5 h-3.5 text-amber-400" />
-              Mistake Summary ({mistakeHistory.length})
+              <FileText className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+              <span className="truncate">Summary ({mistakeHistory.length})</span>
             </button>
           </div>
         </header>
@@ -1664,10 +1576,10 @@ Respond in strict JSON:
            ===================================================================== */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
           {/* Step-by-Step Navigation */}
-          <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400 mr-1 flex items-center gap-1.5">
+          <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl p-2.5 sm:p-3 flex items-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible">
+            <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 mr-1 flex items-center gap-1.5 shrink-0">
               <Layers className="w-3.5 h-3.5 text-cyan-400" />
-              Process Steps:
+              Steps:
             </span>
             {PROCESS_STEPS.map((step) => {
               const isCurrent = currentFinding?.stepNumber === step.stepNumber;
@@ -1675,7 +1587,7 @@ Respond in strict JSON:
                 <button
                   key={step.stepNumber}
                   onClick={() => jumpToProcessStep(step)}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                  className={`shrink-0 flex items-center gap-2 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold border transition ${
                     isCurrent
                       ? `${theme.bgSoft} ${theme.border} text-white`
                       : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
@@ -1684,7 +1596,7 @@ Respond in strict JSON:
                   <span
                     className={`w-2.5 h-2.5 rounded-sm ${isCurrent ? theme.dot : 'bg-slate-600'}`}
                   />
-                  <span>
+                  <span className="whitespace-nowrap">
                     {step.stepNumber}. {step.stepName}
                   </span>
                 </button>
@@ -1693,30 +1605,30 @@ Respond in strict JSON:
           </div>
 
           {/* Live Working Conditions Mini-Telemetry */}
-          <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-3 grid grid-cols-3 gap-2 text-xs">
-            <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
-              <div className="text-[10px] text-slate-400 flex items-center gap-1">
+          <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-2.5 sm:p-3 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+            <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
+              <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
                 <Sun className="w-3 h-3 text-amber-400" /> VISIBILITY &amp; LIGHT
               </div>
-              <div className="font-semibold text-slate-100 truncate mt-0.5">
+              <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
                 {currentFinding?.workingConditions?.lighting || 'Good Working Condition'}
               </div>
             </div>
 
-            <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
-              <div className="text-[10px] text-slate-400 flex items-center gap-1">
+            <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
+              <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
                 <Hand className="w-3 h-3 text-cyan-400" /> ERGONOMICS
               </div>
-              <div className="font-semibold text-slate-100 truncate mt-0.5">
+              <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
                 {currentFinding?.workingConditions?.ergonomics || 'Balanced'}
               </div>
             </div>
 
-            <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
-              <div className="text-[10px] text-slate-400 flex items-center gap-1">
+            <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
+              <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
                 <ShieldCheck className="w-3 h-3 text-emerald-400" /> SAFETY / QC
               </div>
-              <div className="font-semibold text-slate-100 truncate mt-0.5">
+              <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
                 {currentFinding?.workingConditions?.safety || 'Verified'}
               </div>
             </div>
@@ -1734,20 +1646,20 @@ Respond in strict JSON:
                   PANEL 1: EXPERT TRAINER (REFERENCE STANDARD)
                  --------------------------------------------------------------- */}
               <div className="bg-slate-900/90 backdrop-blur-sm border border-slate-800 rounded-xl overflow-hidden flex flex-col shadow-lg">
-                <div className="px-3.5 py-2.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-extrabold tracking-wider text-emerald-400 uppercase">
+                <div className="px-3 py-2.5 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-extrabold tracking-wider text-emerald-400 uppercase truncate">
                       TRAINER — Reference Standard
                     </div>
                     <div className="text-[11px] font-mono text-slate-400">
-                      Ref Timestamp: {trainerTime.toFixed(1)}s
+                      Ref: {trainerTime.toFixed(1)}s
                     </div>
                   </div>
 
                   {/* Trainer Panel 3-Square Colored Indicator */}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     {mode === 'UPLOAD' && (
-                      <label className="cursor-pointer px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1">
+                      <label className="cursor-pointer px-2.5 py-1.5 sm:py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1">
                         <Upload className="w-3 h-3 text-emerald-400" />
                         Upload
                         <input
@@ -1792,11 +1704,11 @@ Respond in strict JSON:
                   )}
 
                   {/* Bottom Reference Overlay */}
-                  <div className="absolute bottom-2 left-2 right-2 bg-slate-950/85 border border-emerald-500/40 rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[11px]">
-                    <span className="text-emerald-300 font-bold">
+                  <div className="absolute bottom-2 left-2 right-2 bg-slate-950/85 border border-emerald-500/40 rounded-lg px-2 py-1 sm:px-2.5 sm:py-1.5 flex items-center justify-between gap-2 text-[10px] sm:text-[11px]">
+                    <span className="text-emerald-300 font-bold truncate">
                       Step {currentFinding?.stepNumber}: {currentFinding?.stepName}
                     </span>
-                    <span className="text-emerald-400 font-mono">APPROVED BASELINE</span>
+                    <span className="text-emerald-400 font-mono shrink-0">BASELINE</span>
                   </div>
                 </div>
               </div>
@@ -1807,20 +1719,20 @@ Respond in strict JSON:
               <div
                 className={`bg-slate-900/90 backdrop-blur-sm border-2 rounded-xl overflow-hidden flex flex-col shadow-lg transition-colors duration-200 ${theme.border}`}
               >
-                <div className="px-3.5 py-2.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-extrabold tracking-wider text-white uppercase">
+                <div className="px-3 py-2.5 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-extrabold tracking-wider text-white uppercase truncate">
                       EMPLOYEE — Live Comparison
                     </div>
                     <div className="text-[11px] font-mono text-slate-400">
-                      Emp Timestamp: {empTime.toFixed(1)}s / {empDuration.toFixed(1)}s
+                      Time: {empTime.toFixed(1)}s / {empDuration.toFixed(1)}s
                     </div>
                   </div>
 
                   {/* Employee Panel 3-Square Colored Indicator (Lights up Green/Yellow/Red live!) */}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     {mode === 'UPLOAD' && (
-                      <label className="cursor-pointer px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1">
+                      <label className="cursor-pointer px-2.5 py-1.5 sm:py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1">
                         <Upload className="w-3 h-3 text-cyan-400" />
                         Upload
                         <input
@@ -1900,9 +1812,9 @@ Respond in strict JSON:
 
                       {/* Floating Pointer Pill */}
                       <div
-                        className={`absolute whitespace-nowrap px-2 py-0.5 rounded text-[10px] font-extrabold shadow-md flex items-center gap-1 ${
-                          currentFinding.pointerBox.y < 14 ? 'top-1' : '-top-7'
-                        } ${currentFinding.pointerBox.x > 60 ? 'right-0' : 'left-0'} ${
+                        className={`absolute max-w-[92%] truncate px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-extrabold shadow-md flex items-center gap-1 ${
+                          currentFinding.pointerBox.y < 18 ? 'top-1' : '-top-7'
+                        } ${currentFinding.pointerBox.x > 55 ? 'right-0' : 'left-0'} ${
                           activeColor === 'RED'
                             ? 'bg-rose-600 text-white'
                             : activeColor === 'YELLOW'
@@ -1910,20 +1822,20 @@ Respond in strict JSON:
                             : 'bg-slate-700 text-white'
                         }`}
                       >
-                        <Crosshair className="w-3 h-3" />
-                        {currentFinding.pointerBox.label}
+                        <Crosshair className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{currentFinding.pointerBox.label}</span>
                       </div>
                     </div>
                   )}
 
                   {/* Live Status Pill at Bottom of Employee Frame */}
                   <div
-                    className={`absolute bottom-2 left-2 right-2 bg-slate-950/90 border rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[11px] ${theme.border}`}
+                    className={`absolute bottom-2 left-2 right-2 bg-slate-950/90 border rounded-lg px-2 py-1 sm:px-2.5 sm:py-1.5 flex items-center justify-between text-[10px] sm:text-[11px] ${theme.border}`}
                   >
                     <span className={`font-bold truncate pr-2 ${theme.text}`}>
                       {currentFinding?.mistakeHeadline}
                     </span>
-                    <span className={`px-2 py-0.5 rounded text-[10px] shrink-0 ${theme.badge}`}>
+                    <span className={`px-1.5 sm:px-2 py-0.5 rounded text-[9px] sm:text-[10px] shrink-0 ${theme.badge}`}>
                       {theme.short}
                     </span>
                   </div>
@@ -1932,19 +1844,19 @@ Respond in strict JSON:
             </div>
 
             {/* PLAYBACK CONTROLS & CLICKABLE COLOR-CODED TIMELINE */}
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3 shadow-lg">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 sm:p-4 space-y-3 shadow-lg">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
+                <div className="flex items-center gap-2 w-full sm:w-auto">
                   <button
                     onClick={togglePlayPause}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs transition shadow"
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs transition shadow"
                   >
                     {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                     {isPlaying ? 'Pause Video' : 'Play & Detect Mistakes'}
                   </button>
                   <button
                     onClick={resetSession}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 transition"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 transition"
                     title="Reset timeline & restart from 0.0s"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
@@ -1953,41 +1865,54 @@ Respond in strict JSON:
                 </div>
 
                 {/* Speed Selector */}
-                <div className="flex items-center gap-1.5 text-xs">
-                  <Sliders className="w-3.5 h-3.5 text-slate-400" />
-                  <span className="text-slate-400 mr-1">Speed:</span>
-                  {[0.5, 1, 1.5].map((r) => (
-                    <button
-                      key={r}
-                      onClick={() => changeSpeed(r)}
-                      className={`px-2.5 py-1 rounded font-mono transition ${
-                        playbackRate === r
-                          ? 'bg-cyan-500 text-slate-950 font-bold'
-                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      {r}x
-                    </button>
-                  ))}
+                <div className="flex items-center justify-between sm:justify-end gap-1.5 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <Sliders className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="text-slate-400 mr-1">Speed:</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {[0.5, 1, 1.5].map((r) => (
+                      <button
+                        key={r}
+                        onClick={() => changeSpeed(r)}
+                        className={`px-3 sm:px-2.5 py-1.5 sm:py-1 rounded font-mono transition ${
+                          playbackRate === r
+                            ? 'bg-cyan-500 text-slate-950 font-bold'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {r}x
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              {/* Interactive Color-Coded Scrubber Bar */}
+              {/* Interactive Color-Coded Scrubber Bar (Mouse + Touch) */}
               <div className="space-y-1.5">
-                <div className="flex justify-between text-[11px] font-mono text-slate-400">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
                   <span>0.0s</span>
-                  <span className="text-cyan-300 font-semibold">
-                    Click any Red/Yellow segment to jump directly to that mistake ({empTime.toFixed(1)}s)
+                  <span className="text-cyan-300 font-semibold text-center truncate">
+                    <span className="hidden sm:inline">Click or drag any segment to jump </span>
+                    <span className="sm:hidden">Tap bar to seek </span>({empTime.toFixed(1)}s)
                   </span>
                   <span>{empDuration.toFixed(1)}s</span>
                 </div>
 
                 <div
-                  className="relative h-8 w-full bg-slate-950 rounded-lg overflow-hidden cursor-pointer border border-slate-700"
-                  onClick={(e) => {
+                  className="relative h-10 sm:h-8 w-full bg-slate-950 rounded-lg overflow-hidden cursor-pointer border border-slate-700 touch-none select-none"
+                  onPointerDown={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
                     jumpToTime(ratio * empDuration);
+                  }}
+                  onPointerMove={(e) => {
+                    if (e.buttons !== 1 && e.pointerType === 'mouse') return;
+                    if (e.pointerType !== 'mouse' || e.buttons === 1) {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                      jumpToTime(ratio * empDuration);
+                    }
                   }}
                 >
                   {timelineSegments.map((seg) => {
@@ -2256,50 +2181,85 @@ Respond in strict JSON:
                 No mistakes logged yet. Let the video play through Steps 1–3 to capture findings.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-800 text-slate-400">
-                      <th className="py-2 px-3">Timestamp</th>
-                      <th className="py-2 px-3">Severity</th>
-                      <th className="py-2 px-3">Process Step</th>
-                      <th className="py-2 px-3">Mismatch Category</th>
-                      <th className="py-2 px-3">Identified Mismatch Data</th>
-                      <th className="py-2 px-3">Correct Standard Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70">
-                    {mistakeHistory.map((item) => (
-                      <tr
-                        key={item.id}
-                        onClick={() => jumpToTime(item.employeeTime)}
-                        className="hover:bg-slate-800/60 cursor-pointer transition"
-                      >
-                        <td className="py-2.5 px-3 font-mono font-bold text-cyan-400">
-                          {item.employeeTime.toFixed(1)}s
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] ${
-                              STATUS_THEMES[item.color].badge
-                            }`}
-                          >
-                            {item.color}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-white">
-                          {item.stepNumber}. {item.stepName}
-                        </td>
-                        <td className="py-2.5 px-3 font-bold text-amber-300">
-                          {item.mismatchCategory || item.mistakeHeadline}
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-200">{item.exactObservation}</td>
-                        <td className="py-2.5 px-3 text-emerald-300">{item.expectedAction}</td>
+              <>
+                {/* Mobile Card View */}
+                <div className="space-y-2.5 md:hidden">
+                  {mistakeHistory.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => jumpToTime(item.employeeTime)}
+                      className="w-full text-left bg-slate-950 hover:bg-slate-800/80 border border-slate-800 rounded-xl p-3 space-y-2 transition"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-xs text-cyan-400">
+                          {item.employeeTime.toFixed(1)}s • Step {item.stepNumber}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] ${
+                            STATUS_THEMES[item.color].badge
+                          }`}
+                        >
+                          {item.color}
+                        </span>
+                      </div>
+                      <div className="text-xs font-bold text-amber-300">
+                        {item.mismatchCategory || item.mistakeHeadline}
+                      </div>
+                      <p className="text-xs text-slate-200 leading-snug">{item.exactObservation}</p>
+                      <p className="text-[11px] text-emerald-300 leading-snug">
+                        Standard: {item.expectedAction}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Laptop / Desktop Table View */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-slate-400">
+                        <th className="py-2 px-3">Timestamp</th>
+                        <th className="py-2 px-3">Severity</th>
+                        <th className="py-2 px-3">Process Step</th>
+                        <th className="py-2 px-3">Mismatch Category</th>
+                        <th className="py-2 px-3">Identified Mismatch Data</th>
+                        <th className="py-2 px-3">Correct Standard Action</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {mistakeHistory.map((item) => (
+                        <tr
+                          key={item.id}
+                          onClick={() => jumpToTime(item.employeeTime)}
+                          className="hover:bg-slate-800/60 cursor-pointer transition"
+                        >
+                          <td className="py-2.5 px-3 font-mono font-bold text-cyan-400">
+                            {item.employeeTime.toFixed(1)}s
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] ${
+                                STATUS_THEMES[item.color].badge
+                              }`}
+                            >
+                              {item.color}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 font-semibold text-white">
+                            {item.stepNumber}. {item.stepName}
+                          </td>
+                          <td className="py-2.5 px-3 font-bold text-amber-300">
+                            {item.mismatchCategory || item.mistakeHeadline}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-200">{item.exactObservation}</td>
+                          <td className="py-2.5 px-3 text-emerald-300">{item.expectedAction}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
         )}
