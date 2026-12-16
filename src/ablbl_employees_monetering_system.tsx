@@ -239,8 +239,8 @@ function evaluateUploadedVideoFrames(
       emp.mean < 24 || emp.darkRatio > 0.72
         ? 'Insufficient workstation lighting (dark camera feed)'
         : emp.mean > 232 || emp.brightRatio > 0.48
-        ? 'Excessive glare or overexposed video feed'
-        : 'Camera obstructed or frozen low-contrast frame';
+          ? 'Excessive glare or overexposed video feed'
+          : 'Camera obstructed or frozen low-contrast frame';
     return {
       nextEmpLuma: emp.luma,
       finding: {
@@ -432,8 +432,8 @@ function evaluateUploadedVideoFrames(
         handAsymmetry > 0.14
           ? `Hand Movement: Asymmetric/single-hand handling (${leftHandScore > rightHandScore ? 'left' : 'right'} hand off SOP path).`
           : isRushedHands
-          ? 'Hand Movement: Fast or jerky hand pace detected compared to Trainer rhythm.'
-          : 'Hand Movement: Hand placement and reach diverge from Trainer grip standard.',
+            ? 'Hand Movement: Fast or jerky hand pace detected compared to Trainer rhythm.'
+            : 'Hand Movement: Hand placement and reach diverge from Trainer grip standard.',
       ok: 'Hand Movement: Balanced two-hand coordination matches Trainer.',
     },
     {
@@ -507,13 +507,13 @@ function evaluateUploadedVideoFrames(
         mismatchCategory: isBlurry ? 'Video Visibility' : 'None (Matched)',
         identifiedMismatches: isBlurry
           ? [
-              {
-                category: 'Video Visibility',
-                area: 'Camera Feed',
-                detail: 'Camera focus is slightly soft; lighting otherwise clear.',
-                severity: 'YELLOW',
-              },
-            ]
+            {
+              category: 'Video Visibility',
+              area: 'Camera Feed',
+              detail: 'Camera focus is slightly soft; lighting otherwise clear.',
+              severity: 'YELLOW',
+            },
+          ]
           : [],
         exactObservation: isBlurry
           ? 'Posture and handling match, though camera focus is slightly soft.'
@@ -644,9 +644,8 @@ function ThreeSquareIndicator({ activeColor, isReference = false }) {
           <span
             key={sq.color}
             title={isReference ? 'Reference Standard Active' : sq.label}
-            className={`w-4 h-4 rounded-sm transition-all duration-200 ${
-              isLit ? sq.activeClass : sq.idleClass
-            }`}
+            className={`w-4 h-4 rounded-sm transition-all duration-200 ${isLit ? sq.activeClass : sq.idleClass
+              }`}
           />
         );
       })}
@@ -937,12 +936,12 @@ Respond in strict JSON:
                   actualAction: parsed.actualAction || localFinding.actualAction,
                   pointerBox: isIssue
                     ? {
-                        x: Math.max(2, Math.min(85, parsed.boxX ?? 28)),
-                        y: Math.max(4, Math.min(80, parsed.boxY ?? 26)),
-                        w: Math.max(12, Math.min(80, parsed.boxW ?? 34)),
-                        h: Math.max(12, Math.min(75, parsed.boxH ?? 40)),
-                        label: parsed.boxLabel || 'DATA MISMATCH',
-                      }
+                      x: Math.max(2, Math.min(85, parsed.boxX ?? 28)),
+                      y: Math.max(4, Math.min(80, parsed.boxY ?? 26)),
+                      w: Math.max(12, Math.min(80, parsed.boxW ?? 34)),
+                      h: Math.max(12, Math.min(75, parsed.boxH ?? 40)),
+                      label: parsed.boxLabel || 'DATA MISMATCH',
+                    }
                     : null,
                   workingConditions: {
                     lighting: parsed.lighting || localFinding.workingConditions.lighting,
@@ -1058,8 +1057,8 @@ Respond in strict JSON:
         mistakeHeadline: !trainerVideoUrl && !employeeVideoUrl
           ? 'Upload Trainer & Employee Videos First'
           : !trainerVideoUrl
-          ? 'Upload Expert Trainer Video to Compare'
-          : 'Upload Employee Video to Compare',
+            ? 'Upload Expert Trainer Video to Compare'
+            : 'Upload Employee Video to Compare',
         exactObservation: 'Both Trainer and Employee videos are required to run live comparison.',
         mismatchPoints: [
           trainerVideoUrl ? 'OK: Trainer reference video loaded' : 'Missing: Expert Trainer video',
@@ -1167,8 +1166,8 @@ Respond in strict JSON:
             </div>
             <div className="min-w-0 space-y-0.5 sm:space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-sm sm:text-xl font-black tracking-wide text-white truncate">
-                  NVA-Monetering system
+                <h1 className="text-base sm:text-xl font-black tracking-wide text-white truncate">
+                  NVA-Monitoring system
                 </h1>
               </div>
               <p className="text-[11px] sm:text-xs text-slate-400 leading-snug">
@@ -1192,11 +1191,10 @@ Respond in strict JSON:
                 setKeyDraft(geminiApiKey);
                 setShowKeyModal(true);
               }}
-              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg font-bold border transition ${
-                geminiApiKey.trim()
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg font-bold border transition ${geminiApiKey.trim()
                   ? 'bg-cyan-600/20 text-cyan-300 border-cyan-500/60 hover:bg-cyan-600/30'
                   : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
-              }`}
+                }`}
               title="Optional: Add Gemini API Key for deep AI semantic analysis of fabric, hands & body language"
             >
               <KeyRound className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
@@ -1229,11 +1227,10 @@ Respond in strict JSON:
                 <button
                   key={step.stepNumber}
                   onClick={() => jumpToProcessStep(step)}
-                  className={`shrink-0 flex items-center gap-2 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold border transition ${
-                    isCurrent
+                  className={`shrink-0 flex items-center gap-2 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold border transition ${isCurrent
                       ? `${theme.bgSoft} ${theme.border} text-white`
                       : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
+                    }`}
                 >
                   <span
                     className={`w-2.5 h-2.5 rounded-sm ${isCurrent ? theme.dot : 'bg-slate-600'}`}
@@ -1420,13 +1417,12 @@ Respond in strict JSON:
                         width: `${currentFinding.pointerBox.w}%`,
                         height: `${currentFinding.pointerBox.h}%`,
                       }}
-                      className={`absolute border-2 rounded-md pointer-events-none transition-all duration-200 ${
-                        activeColor === 'RED'
+                      className={`absolute border-2 rounded-md pointer-events-none transition-all duration-200 ${activeColor === 'RED'
                           ? 'border-rose-500 bg-rose-500/15 shadow-[0_0_18px_rgba(244,63,94,0.65)]'
                           : activeColor === 'YELLOW'
-                          ? 'border-amber-400 bg-amber-400/15 shadow-[0_0_18px_rgba(251,191,36,0.55)]'
-                          : 'border-slate-300 bg-slate-500/20'
-                      }`}
+                            ? 'border-amber-400 bg-amber-400/15 shadow-[0_0_18px_rgba(251,191,36,0.55)]'
+                            : 'border-slate-300 bg-slate-500/20'
+                        }`}
                     >
                       {/* Corner Reticle Markers */}
                       <span className="absolute -top-1 -left-1 w-2.5 h-2.5 border-t-2 border-l-2 border-white" />
@@ -1436,15 +1432,13 @@ Respond in strict JSON:
 
                       {/* Floating Pointer Pill */}
                       <div
-                        className={`absolute max-w-[92%] truncate px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-extrabold shadow-md flex items-center gap-1 ${
-                          currentFinding.pointerBox.y < 18 ? 'top-1' : '-top-7'
-                        } ${currentFinding.pointerBox.x > 55 ? 'right-0' : 'left-0'} ${
-                          activeColor === 'RED'
+                        className={`absolute max-w-[92%] truncate px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-extrabold shadow-md flex items-center gap-1 ${currentFinding.pointerBox.y < 18 ? 'top-1' : '-top-7'
+                          } ${currentFinding.pointerBox.x > 55 ? 'right-0' : 'left-0'} ${activeColor === 'RED'
                             ? 'bg-rose-600 text-white'
                             : activeColor === 'YELLOW'
-                            ? 'bg-amber-400 text-slate-950'
-                            : 'bg-slate-700 text-white'
-                        }`}
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-slate-700 text-white'
+                          }`}
                       >
                         <Crosshair className="w-3 h-3 shrink-0" />
                         <span className="truncate">{currentFinding.pointerBox.label}</span>
@@ -1499,11 +1493,10 @@ Respond in strict JSON:
                       <button
                         key={r}
                         onClick={() => changeSpeed(r)}
-                        className={`px-3 sm:px-2.5 py-1.5 sm:py-1 rounded font-mono transition ${
-                          playbackRate === r
+                        className={`px-3 sm:px-2.5 py-1.5 sm:py-1 rounded font-mono transition ${playbackRate === r
                             ? 'bg-cyan-500 text-slate-950 font-bold'
                             : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
+                          }`}
                       >
                         {r}x
                       </button>
@@ -1555,9 +1548,8 @@ Respond in strict JSON:
                           e.stopPropagation();
                           jumpToTime(seg.startTime);
                         }}
-                        title={`${seg.finding.stepName} (${seg.startTime.toFixed(1)}s): ${
-                          seg.finding.mistakeHeadline
-                        }`}
+                        title={`${seg.finding.stepName} (${seg.startTime.toFixed(1)}s): ${seg.finding.mistakeHeadline
+                          }`}
                         className={`absolute top-0 bottom-0 border-r border-slate-950/50 transition-colors ${segTheme.timelineBar}`}
                       />
                     );
@@ -1632,13 +1624,12 @@ Respond in strict JSON:
                         return (
                           <li key={idx} className="leading-snug flex items-start gap-1.5">
                             <span
-                              className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
-                                isMismatchPt
+                              className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${isMismatchPt
                                   ? 'bg-rose-600 text-white'
                                   : isOkPt
-                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                                  : 'bg-slate-700 text-slate-200'
-                              }`}
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                    : 'bg-slate-700 text-slate-200'
+                                }`}
                             >
                               {isMismatchPt ? 'MISMATCH' : isOkPt ? 'OK' : 'INFO'}
                             </span>
@@ -1786,7 +1777,7 @@ Respond in strict JSON:
               <div>
                 <h2 className="text-base font-extrabold text-white flex items-center gap-2">
                   <Activity className="w-4 h-4 text-cyan-400" />
-                  NVA-Monetering system — AUDIT SUMMARY
+                  NVA-Monitoring system — AUDIT SUMMARY
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
                   Click any row below to jump both videos straight to the mistake frame
@@ -1820,9 +1811,8 @@ Respond in strict JSON:
                           {item.employeeTime.toFixed(1)}s • Step {item.stepNumber}
                         </span>
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] ${
-                            STATUS_THEMES[item.color].badge
-                          }`}
+                          className={`px-2 py-0.5 rounded text-[10px] ${STATUS_THEMES[item.color].badge
+                            }`}
                         >
                           {item.color}
                         </span>
@@ -1863,9 +1853,8 @@ Respond in strict JSON:
                           </td>
                           <td className="py-2.5 px-3">
                             <span
-                              className={`px-2 py-0.5 rounded text-[10px] ${
-                                STATUS_THEMES[item.color].badge
-                              }`}
+                              className={`px-2 py-0.5 rounded text-[10px] ${STATUS_THEMES[item.color].badge
+                                }`}
                             >
                               {item.color}
                             </span>
