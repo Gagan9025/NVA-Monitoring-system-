@@ -9,7 +9,6 @@ import {
   AlertTriangle,
   XCircle,
   HelpCircle,
-  Sparkles,
   Crosshair,
   ShieldCheck,
   Sun,
@@ -103,245 +102,7 @@ const PROCESS_STEPS = [
 ];
 
 // ============================================================================
-// 2. WORKSTATION CANVAS RENDERER & FRAME EVALUATOR
-// ============================================================================
-
-function drawGarmentWorkstation(ctx, w, h, tSec, role) {
-  ctx.fillStyle = '#0b1120';
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.strokeStyle = '#1e293b';
-  ctx.lineWidth = 1;
-  for (let x = 0; x < w; x += 32) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
-    ctx.stroke();
-  }
-  for (let y = 0; y < h; y += 32) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-  }
-
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(w * 0.06, h * 0.28, w * 0.2, h * 0.46);
-  ctx.fillStyle = '#38bdf8';
-  ctx.font = 'bold 10px monospace';
-  ctx.fillText('ZONE 1: PICK BIN', w * 0.065, h * 0.24);
-
-  ctx.strokeStyle = '#10b981';
-  ctx.strokeRect(w * 0.31, h * 0.24, w * 0.36, h * 0.54);
-  ctx.fillStyle = '#10b981';
-  ctx.fillText('ZONE 2: SEAM GRID (0mm DATUM)', w * 0.315, h * 0.2);
-
-  ctx.strokeStyle = '#f59e0b';
-  ctx.strokeRect(w * 0.72, h * 0.28, w * 0.22, h * 0.46);
-  ctx.fillStyle = '#f59e0b';
-  ctx.fillText('ZONE 3: FOLD & QC', w * 0.725, h * 0.24);
-
-  const cycle = role === 'TRAINER' ? 21 : 24;
-  const t = tSec % cycle;
-
-  // Animate garment position & operator hands across the 3 workstation zones
-  let gx = w * 0.16;
-  let gy = h * 0.52;
-  let gw = 56;
-  let gh = 48;
-  let handOffset = 20;
-
-  if (t < 7.5) {
-    const p = Math.min(1, t / 7.5);
-    gx = w * (0.16 + p * 0.12);
-    gy = h * (0.52 - Math.sin(p * Math.PI) * 0.08);
-    if (role === 'EMPLOYEE' && t >= 4.5) handOffset = 4; // single-hand pull
-  } else if (t < 14.5) {
-    const p = (t - 7.5) / 7;
-    gx = w * (0.49 + Math.sin(p * Math.PI) * 0.02);
-    gy = h * (role === 'EMPLOYEE' && t >= 11 ? 0.57 : 0.51);
-    gw = 84;
-    gh = 68;
-  } else {
-    const p = Math.min(1, (t - 14.5) / 9.5);
-    gx = w * (0.76 + p * 0.07);
-    gy = h * 0.52;
-    gw = role === 'EMPLOYEE' && t >= 21 ? 62 : 44;
-    gh = 42;
-  }
-
-  // Garment silhouette
-  ctx.fillStyle = role === 'TRAINER' ? '#10b981' : '#38bdf8';
-  ctx.globalAlpha = 0.28;
-  ctx.fillRect(gx - gw / 2, gy - gh / 2, gw, gh);
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = role === 'TRAINER' ? '#34d399' : '#38bdf8';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(gx - gw / 2, gy - gh / 2, gw, gh);
-
-  // Operator hand markers
-  ctx.fillStyle = '#f8fafc';
-  ctx.beginPath();
-  ctx.arc(gx - handOffset, gy, 5, 0, Math.PI * 2);
-  if (handOffset > 10) {
-    ctx.arc(gx + handOffset, gy, 5, 0, Math.PI * 2);
-  }
-  ctx.fill();
-
-  // Simulated overhead glare in Employee Demo between 18.5s and 21s
-  if (role === 'EMPLOYEE' && t >= 18.5 && t < 21) {
-    const grad = ctx.createRadialGradient(w * 0.78, h * 0.45, 10, w * 0.78, h * 0.45, 120);
-    grad.addColorStop(0, 'rgba(255,255,255,0.55)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-  }
-
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
-  ctx.fillRect(8, 8, 185, 20);
-  ctx.fillStyle = role === 'TRAINER' ? '#34d399' : '#38bdf8';
-  ctx.font = 'bold 10px monospace';
-  ctx.fillText(`${role} CAM • T=${t.toFixed(1)}s`, 14, 21);
-}
-
-function evaluateDemoFrame(empTimeSec) {
-  const t = empTimeSec % 24;
-  if (t < 4.5) {
-    return {
-      stepNumber: 1,
-      stepName: 'Picking & Tag Check',
-      trainerTime: t * 0.9,
-      employeeTime: t,
-      color: 'GREEN',
-      confidence: 0.95,
-      mistakeHeadline: 'OK — Matches Reference',
-      mismatchPoints: ['OK: Two-hand lift verified', 'OK: Collar tag checked under lamp'],
-      exactObservation: 'OK — Matches trainer standard.',
-      expectedAction: PROCESS_STEPS[0].expectedAction,
-      actualAction: 'Two-hand retrieval from Bin A with tag check.',
-      pointerBox: null,
-      workingConditions: { lighting: 'Optimal (510 lux)', ergonomics: 'Balanced Lift', safety: 'Gloves OK' },
-    };
-  }
-  if (t < 7.5) {
-    return {
-      stepNumber: 1,
-      stepName: 'Picking & Tag Check',
-      trainerTime: 4.8,
-      employeeTime: t,
-      color: 'RED',
-      confidence: 0.93,
-      mistakeHeadline: 'DATA MISMATCH — Collar Tag Skipped',
-      mismatchPoints: ['DATA MISMATCH: Collar tag check bypassed', 'DATA MISMATCH: Single-hand pull detected'],
-      exactObservation: 'DATA MISMATCH — Collar tag check skipped.',
-      expectedAction: PROCESS_STEPS[0].expectedAction,
-      actualAction: 'Single-handed pull bypassing collar tag check.',
-      pointerBox: { x: 10, y: 28, w: 22, h: 40, label: 'DATA MISMATCH: Tag Skipped' },
-      mismatchCategory: 'Hand Movement & QC Tag',
-      identifiedMismatches: [
-        { category: 'Hand Movement', area: 'Zone 1 (Pick Bin)', detail: 'Single-hand pull detected; two-hand lift required.', severity: 'RED' },
-        { category: 'Fabric Handling', area: 'Collar Tag', detail: 'Collar size & care tag inspection skipped.', severity: 'RED' },
-      ],
-      workingConditions: { lighting: 'Optimal (510 lux)', ergonomics: 'Asymmetric Strain', safety: 'QC Step Bypassed' },
-    };
-  }
-  if (t < 11.0) {
-    return {
-      stepNumber: 2,
-      stepName: 'Seam & Fabric Alignment',
-      trainerTime: 7.5 + (t - 7.5),
-      employeeTime: t,
-      color: 'GREEN',
-      confidence: 0.94,
-      mistakeHeadline: 'OK — Seam & Datum Aligned',
-      mismatchPoints: ['OK: Shoulder seams smoothed flat', 'OK: Hem aligned to 0mm datum'],
-      exactObservation: 'OK — Seam alignment matches baseline.',
-      expectedAction: PROCESS_STEPS[1].expectedAction,
-      actualAction: 'Garment smoothed flat along 0mm grid datum.',
-      pointerBox: null,
-      workingConditions: { lighting: 'Optimal (515 lux)', ergonomics: 'Neutral Posture', safety: 'Gloves OK' },
-    };
-  }
-  if (t < 14.5) {
-    return {
-      stepNumber: 2,
-      stepName: 'Seam & Fabric Alignment',
-      trainerTime: 11.2,
-      employeeTime: t,
-      color: 'YELLOW',
-      confidence: 0.89,
-      mistakeHeadline: 'DATA MISMATCH — Minor Hem Offset',
-      mismatchPoints: ['DATA MISMATCH: Hem 14mm off 0mm datum line', 'OK: Shoulder smoothing completed'],
-      exactObservation: 'DATA MISMATCH — Hem offset from 0mm datum line.',
-      expectedAction: PROCESS_STEPS[1].expectedAction,
-      actualAction: 'Garment placed slightly low of the calibrated datum line.',
-      pointerBox: { x: 35, y: 34, w: 28, h: 38, label: 'MISMATCH: Hem Offset' },
-      mismatchCategory: 'Fabric Handling',
-      identifiedMismatches: [
-        { category: 'Fabric Handling', area: 'Zone 2 (0mm Datum)', detail: 'Garment hem is 14mm off the 0mm alignment datum line.', severity: 'YELLOW' },
-      ],
-      workingConditions: { lighting: 'Optimal (515 lux)', ergonomics: 'Slight Reach', safety: 'Minor QC Drift' },
-    };
-  }
-  if (t < 18.5) {
-    return {
-      stepNumber: 3,
-      stepName: 'Final Folding & Pressing',
-      trainerTime: 14.5 + (t - 14.5),
-      employeeTime: t,
-      color: 'GREEN',
-      confidence: 0.96,
-      mistakeHeadline: 'OK — Symmetric Fold & Press',
-      mismatchPoints: ['OK: 1/3 folding board alignment accurate', 'OK: Press pad applied for 2.0s'],
-      exactObservation: 'OK — Folding and pressing match SOP.',
-      expectedAction: PROCESS_STEPS[2].expectedAction,
-      actualAction: 'Symmetric fold with 2-second thermal press.',
-      pointerBox: null,
-      workingConditions: { lighting: 'Optimal (505 lux)', ergonomics: 'Balanced', safety: 'Press Guard OK' },
-    };
-  }
-  if (t < 21.0) {
-    return {
-      stepNumber: 3,
-      stepName: 'Final Folding & Pressing',
-      trainerTime: 18.5,
-      employeeTime: t,
-      color: 'GREY',
-      confidence: 0.42,
-      mistakeHeadline: 'UNABLE TO ASSESS — Overhead Glare',
-      mismatchPoints: ['UNCLEAR: Specular glare over QC tray obscures fold edge'],
-      exactObservation: 'Overhead light reflection reduces visibility over Zone 3.',
-      expectedAction: PROCESS_STEPS[2].expectedAction,
-      actualAction: 'Visibility obscured by glare in folding zone.',
-      pointerBox: { x: 68, y: 26, w: 24, h: 42, label: 'UNCLEAR: Light Glare' },
-      workingConditions: { lighting: 'High Glare', ergonomics: 'Monitored', safety: 'Low Visibility' },
-    };
-  }
-  return {
-    stepNumber: 3,
-    stepName: 'Final Folding & Pressing',
-    trainerTime: 19.6,
-    employeeTime: t,
-    color: 'RED',
-    confidence: 0.92,
-    mistakeHeadline: 'DATA MISMATCH — Thermal Press Skipped',
-    mismatchPoints: ['DATA MISMATCH: Garment stacked without thermal press', 'DATA MISMATCH: Asymmetric fold width'],
-    exactObservation: 'DATA MISMATCH — Thermal press step skipped before QC tray.',
-    expectedAction: PROCESS_STEPS[2].expectedAction,
-    actualAction: 'Skipped 2-second press and stacked unevenly.',
-    pointerBox: { x: 70, y: 28, w: 24, h: 42, label: 'DATA MISMATCH: Press Skipped' },
-    mismatchCategory: 'Fabric Handling & Hand Movement',
-    identifiedMismatches: [
-      { category: 'Fabric Handling', area: 'Zone 3 (Fold & QC)', detail: 'Asymmetric fold width; thermal press step skipped.', severity: 'RED' },
-      { category: 'Body Language', area: 'Zone 3 Stance', detail: 'Rushed upper-body motion skipping 2s press hold.', severity: 'YELLOW' },
-    ],
-    workingConditions: { lighting: 'Optimal (505 lux)', ergonomics: 'Rushed Motion', safety: 'QC Check Missed' },
-  };
-}
-
-// ============================================================================
-// 3. CLIENT-SIDE COMPUTER VISION FRAME COMPARATOR (WORKS OFFLINE / NO API KEY)
+// 2. CLIENT-SIDE COMPUTER VISION FRAME COMPARATOR (WORKS OFFLINE / NO API KEY)
 // ============================================================================
 
 const CV_W = 160;
@@ -904,8 +665,6 @@ function ThreeSquareIndicator({ activeColor, isReference = false }) {
 // ============================================================================
 
 export default function App() {
-  const trainerCanvasRef = useRef(null);
-  const employeeCanvasRef = useRef(null);
   const trainerVideoRef = useRef(null);
   const employeeVideoRef = useRef(null);
   const trainerUrlRef = useRef('');
@@ -916,8 +675,6 @@ export default function App() {
   const lastGeminiCallRef = useRef(0);
   const inFlightRef = useRef(false);
 
-  // Default directly to UPLOAD mode for two-video comparison
-  const [mode, setMode] = useState('UPLOAD');
   const [trainerVideoUrl, setTrainerVideoUrl] = useState('');
   const [employeeVideoUrl, setEmployeeVideoUrl] = useState('');
 
@@ -961,8 +718,6 @@ export default function App() {
   });
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [keyDraft, setKeyDraft] = useState('');
-
-  const demoClockRef = useRef(0);
 
   // Clean up object URLs on unmount
   useEffect(() => {
@@ -1216,67 +971,13 @@ Respond in strict JSON:
     [empDuration, geminiApiKey, recordEvaluation]
   );
 
-  // Instant Demo 60fps Canvas Loop + Live Evaluation
-  useEffect(() => {
-    if (mode !== 'DEMO') return;
-
-    let animId;
-    let lastFrameTime = performance.now();
-    let lastEvalTime = 0;
-
-    const renderDemo = (now) => {
-      const dt = (now - lastFrameTime) / 1000;
-      lastFrameTime = now;
-
-      if (isPlaying) {
-        const prevClock = demoClockRef.current;
-        const nextClock = (prevClock + dt * playbackRate) % 24;
-
-        // If a full 24s demo cycle just completed, automatically open the Final Report summary
-        if (prevClock > 22.5 && nextClock < 1.0) {
-          setShowFinalReport(true);
-        }
-
-        demoClockRef.current = nextClock;
-        setEmpTime(nextClock);
-
-        const evalResult = evaluateDemoFrame(nextClock);
-        setTrainerTime(evalResult.trainerTime);
-
-        if (now - lastEvalTime > 220) {
-          lastEvalTime = now;
-          setLatencyMs(12 + Math.floor(Math.random() * 6));
-          recordEvaluation(evalResult, 24);
-        }
-      }
-
-      if (trainerCanvasRef.current) {
-        const ctx = trainerCanvasRef.current.getContext('2d');
-        const alignedTrTime = isPlaying
-          ? evaluateDemoFrame(demoClockRef.current).trainerTime + (demoClockRef.current % 1.5)
-          : trainerTime;
-        drawGarmentWorkstation(ctx, 560, 315, alignedTrTime, 'TRAINER');
-      }
-
-      if (employeeCanvasRef.current) {
-        const ctx = employeeCanvasRef.current.getContext('2d');
-        drawGarmentWorkstation(ctx, 560, 315, demoClockRef.current, 'EMPLOYEE');
-      }
-
-      animId = requestAnimationFrame(renderDemo);
-    };
-
-    animId = requestAnimationFrame(renderDemo);
-    return () => cancelAnimationFrame(animId);
-  }, [mode, isPlaying, playbackRate, trainerTime, recordEvaluation]);
-
   // Polling loop when custom uploaded videos are playing
   useEffect(() => {
-    if (mode !== 'UPLOAD' || !isPlaying) return;
+    if (!isPlaying) return;
     analyzeUploadedFrames(false);
     const id = window.setInterval(() => analyzeUploadedFrames(false), 450);
     return () => window.clearInterval(id);
-  }, [mode, isPlaying, analyzeUploadedFrames]);
+  }, [isPlaying, analyzeUploadedFrames]);
 
   const handleTrainerUpload = (file) => {
     if (!file) return;
@@ -1346,11 +1047,6 @@ Respond in strict JSON:
 
   // Controls
   const togglePlayPause = async () => {
-    if (mode === 'DEMO') {
-      setIsPlaying((prev) => !prev);
-      return;
-    }
-
     const trVid = trainerVideoRef.current;
     const empVid = employeeVideoRef.current;
 
@@ -1405,16 +1101,11 @@ Respond in strict JSON:
   };
 
   const jumpToTime = (targetSec) => {
-    const dur = mode === 'DEMO' ? 24 : empDuration || 24;
+    const dur = empDuration || 24;
     const clamped = Math.max(0, Math.min(dur, targetSec));
     setEmpTime(clamped);
 
-    if (mode === 'DEMO') {
-      demoClockRef.current = clamped;
-      const ev = evaluateDemoFrame(clamped);
-      setTrainerTime(ev.trainerTime);
-      setCurrentFinding(ev);
-    } else if (employeeVideoRef.current) {
+    if (employeeVideoRef.current) {
       employeeVideoRef.current.currentTime = clamped;
       if (trainerVideoRef.current) {
         const trDur = trainerVideoRef.current.duration;
@@ -1430,28 +1121,14 @@ Respond in strict JSON:
   };
 
   const jumpToProcessStep = (step) => {
-    if (mode === 'DEMO') {
-      const stepTarget = step.stepNumber === 1 ? 5.2 : step.stepNumber === 2 ? 9.5 : 19.5;
-      jumpToTime(stepTarget);
-    } else {
-      const stepRatio = (step.stepNumber - 1) / PROCESS_STEPS.length;
-      jumpToTime((empDuration || 24) * stepRatio);
-    }
+    const stepRatio = (step.stepNumber - 1) / PROCESS_STEPS.length;
+    jumpToTime((empDuration || 24) * stepRatio);
   };
 
   const resetSession = () => {
     setTimelineSegments([]);
     setMistakeHistory([]);
     setShowFinalReport(false);
-    if (mode === 'DEMO') {
-      demoClockRef.current = 0;
-      setEmpTime(0);
-      setTrainerTime(0);
-      const ev = evaluateDemoFrame(0);
-      setCurrentFinding(ev);
-      setIsPlaying(true);
-      return;
-    }
 
     if (employeeVideoRef.current) {
       employeeVideoRef.current.pause();
@@ -1500,46 +1177,11 @@ Respond in strict JSON:
             </div>
           </div>
 
-          {/* Mode Toggle + Report Button */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs">
+          {/* Action Buttons */}
+          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2 text-xs">
             <button
-              onClick={() => {
-                setMode('DEMO');
-                setIsPlaying(true);
-                setTimelineSegments([]);
-                setMistakeHistory([]);
-                setShowFinalReport(false);
-                setEmpDuration(24);
-                demoClockRef.current = 0;
-                setEmpTime(0);
-                setTrainerTime(0);
-                setCurrentFinding(evaluateDemoFrame(0));
-              }}
-              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg font-bold border transition ${
-                mode === 'DEMO'
-                  ? 'bg-emerald-600 text-white border-emerald-400'
-                  : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Live Demo</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setMode('UPLOAD');
-                setIsPlaying(false);
-                if (trainerVideoRef.current) trainerVideoRef.current.pause();
-                if (employeeVideoRef.current) employeeVideoRef.current.pause();
-                setTimelineSegments([]);
-                setMistakeHistory([]);
-                setShowFinalReport(false);
-              }}
-              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg font-bold border transition ${
-                mode === 'UPLOAD'
-                  ? 'bg-indigo-600 text-white border-indigo-400'
-                  : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
-              }`}
+              onClick={resetSession}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2.5 sm:py-2 rounded-lg font-bold border bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400 transition"
             >
               <Video className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Upload Videos</span>
@@ -1658,35 +1300,26 @@ Respond in strict JSON:
 
                   {/* Trainer Panel 3-Square Colored Indicator */}
                   <div className="flex items-center gap-2 shrink-0">
-                    {mode === 'UPLOAD' && (
-                      <label className="cursor-pointer px-2.5 py-1.5 sm:py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1">
-                        <Upload className="w-3 h-3 text-emerald-400" />
-                        Upload
-                        <input
-                          type="file"
-                          accept="video/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleTrainerUpload(f);
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
-                    )}
+                    <label className="cursor-pointer px-2.5 py-1.5 sm:py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1">
+                      <Upload className="w-3 h-3 text-emerald-400" />
+                      Upload
+                      <input
+                        type="file"
+                        accept="video/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleTrainerUpload(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
                     <ThreeSquareIndicator activeColor="GREEN" isReference={true} />
                   </div>
                 </div>
                 <div className="relative aspect-video bg-black/90 flex items-center justify-center overflow-hidden">
                   <AdityaBirlaLogo className="absolute w-36 h-36 opacity-[0.08] pointer-events-none" isWatermark={true} />
-                  {mode === 'DEMO' ? (
-                    <canvas
-                      ref={trainerCanvasRef}
-                      width={560}
-                      height={315}
-                      className="w-full h-full object-contain"
-                    />
-                  ) : trainerVideoUrl ? (
+                  {trainerVideoUrl ? (
                     <video
                       ref={trainerVideoRef}
                       src={trainerVideoUrl}
@@ -1731,22 +1364,20 @@ Respond in strict JSON:
 
                   {/* Employee Panel 3-Square Colored Indicator (Lights up Green/Yellow/Red live!) */}
                   <div className="flex items-center gap-2 shrink-0">
-                    {mode === 'UPLOAD' && (
-                      <label className="cursor-pointer px-2.5 py-1.5 sm:py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1">
-                        <Upload className="w-3 h-3 text-cyan-400" />
-                        Upload
-                        <input
-                          type="file"
-                          accept="video/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleEmployeeUpload(f);
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
-                    )}
+                    <label className="cursor-pointer px-2.5 py-1.5 sm:py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1">
+                      <Upload className="w-3 h-3 text-cyan-400" />
+                      Upload
+                      <input
+                        type="file"
+                        accept="video/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleEmployeeUpload(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
                     <ThreeSquareIndicator activeColor={activeColor} isReference={false} />
                   </div>
                 </div>
@@ -1754,14 +1385,7 @@ Respond in strict JSON:
                 {/* Video Viewport with Direct Visual Mistake Reticle & Pointer */}
                 <div className="relative aspect-video bg-black/90 flex items-center justify-center overflow-hidden">
                   <AdityaBirlaLogo className="absolute w-36 h-36 opacity-[0.08] pointer-events-none" isWatermark={true} />
-                  {mode === 'DEMO' ? (
-                    <canvas
-                      ref={employeeCanvasRef}
-                      width={560}
-                      height={315}
-                      className="w-full h-full object-contain"
-                    />
-                  ) : employeeVideoUrl ? (
+                  {employeeVideoUrl ? (
                     <video
                       ref={employeeVideoRef}
                       src={employeeVideoUrl}
