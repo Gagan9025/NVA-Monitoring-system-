@@ -1,6 +1,27 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
+export interface HandCaptureSide {
+  xPct: number;
+  yPct: number;
+  trainerXPct: number;
+  trainerYPct: number;
+  driftX: number;
+  driftY: number;
+  driftDist: number;
+  speedPct: number;
+  status: string;
+}
+
+export interface HandTelemetry {
+  left: HandCaptureSide;
+  right: HandCaptureSide;
+  symmetryPct: number;
+  paceLabel: string;
+  dominantDriftSide: string;
+  captureSummary: string;
+}
+
 export interface PdfReportPayload {
   logoSrc?: string;
   generatedAt: string;
@@ -30,6 +51,13 @@ export interface PdfReportPayload {
       deltaPct?: number;
       severity?: string;
     }>;
+    handTelemetry?: HandTelemetry;
+    workActivity?: {
+      activityType: string;
+      workValidity: string;
+      workSegregation: string;
+      ruleText?: string;
+    };
     expectedAction?: string;
     actualAction?: string;
     workingConditions?: {
@@ -63,6 +91,14 @@ export interface PdfReportPayload {
       expectedAction?: string;
       toolsRequired?: string;
     }>;
+    activityBreakdown?: Array<{
+      activityType: string;
+      workValidity: string;
+      segregation: string;
+      durationSec: number;
+      frames: number;
+      pct: number;
+    }>;
   };
   timelineSegments: Array<{
     startTime: number;
@@ -92,6 +128,7 @@ export interface PdfReportPayload {
       detail: string;
       deltaPct?: number;
     }>;
+    handTelemetry?: HandTelemetry;
   }>;
 }
 
@@ -562,6 +599,73 @@ export async function downloadMonitoringPdfReport(payload: PdfReportPayload): Pr
   y = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18) + 6;
 
   // ---------------------------------------------------------------------------
+  // 5B. WORK PROCESS SEGREGATION BY ACTIVITY CONDITION
+  // ---------------------------------------------------------------------------
+  if (payload.cycleMetrics.activityBreakdown && payload.cycleMetrics.activityBreakdown.length > 0) {
+    y = ensureSpace(doc, y, 30);
+    y = drawSectionHeading(
+      doc,
+      'WORK PROCESS SEGREGATION BY CONDITION',
+      'Stitching (Valid VA) | Picking Fabric (Valid Supporting NVAR) | Dropping Garment / Waste (Not Needed NVA)',
+      margin,
+      y,
+      contentW
+    );
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      tableWidth: contentW,
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.8,
+        cellPadding: 2.1,
+        textColor: [15, 23, 42],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.2,
+      },
+      headStyles: {
+        fillColor: [15, 23, 42],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 7.8,
+      },
+      head: [['Work Activity', 'Work Validity', 'Segregation', 'Frames', 'Duration', 'Share %']],
+      body: payload.cycleMetrics.activityBreakdown.map((act) => [
+        sanitizePdfText(act.activityType),
+        act.workValidity === 'NOT_NEEDED' ? 'NOT NEEDED WORK' : 'VALID WORK',
+        act.segregation,
+        String(act.frames),
+        formatSec(act.durationSec),
+        `${act.pct}%`,
+      ]),
+      columnStyles: {
+        0: { cellWidth: 66, fontStyle: 'bold' },
+        1: { cellWidth: 38, halign: 'center', fontStyle: 'bold' },
+        2: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
+        3: { cellWidth: 18, halign: 'right' },
+        4: { cellWidth: 22, halign: 'right' },
+        5: { cellWidth: 18, halign: 'right', fontStyle: 'bold' },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.column.index === 1) {
+          const val = String(data.cell.raw || '');
+          if (val.includes('NOT NEEDED')) {
+            data.cell.styles.fillColor = [254, 226, 226];
+            data.cell.styles.textColor = [153, 27, 27];
+          } else {
+            data.cell.styles.fillColor = [209, 250, 229];
+            data.cell.styles.textColor = [6, 95, 70];
+          }
+        }
+      },
+    });
+
+    y = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18) + 6;
+  }
+
+  // ---------------------------------------------------------------------------
   // 6. CURRENT LIVE INSPECTION FINDING & IDENTIFIED MISMATCH DATA
   // ---------------------------------------------------------------------------
   y = ensureSpace(doc, y, 36);
@@ -578,6 +682,14 @@ export async function downloadMonitoringPdfReport(payload: PdfReportPayload): Pr
 
   const findingRows: string[][] = [
     ['Active Status & Step', `${sanitizePdfText(payload.currentFinding?.color || 'GREY')} - Step ${payload.currentFinding?.stepNumber || 1}: ${sanitizePdfText(payload.currentFinding?.stepName || '')}`],
+    ...(payload.currentFinding?.workActivity
+      ? [
+          [
+            'Work Process Condition',
+            `${payload.currentFinding.workActivity.workValidity === 'NOT_NEEDED' ? 'NOT NEEDED' : 'VALID'} (${payload.currentFinding.workActivity.workSegregation}) - ${sanitizePdfText(payload.currentFinding.workActivity.activityType)}`,
+          ],
+        ]
+      : []),
     ['Assessment Headline', sanitizePdfText(payload.currentFinding?.mistakeHeadline || '-')],
     ['Exact Observation', sanitizePdfText(payload.currentFinding?.exactObservation || '-')],
     ['Trainer Standard (Expected)', sanitizePdfText(payload.currentFinding?.expectedAction || '-')],
@@ -602,6 +714,19 @@ export async function downloadMonitoringPdfReport(payload: PdfReportPayload): Pr
             }): ${sanitizePdfText(mm.detail)}`
         )
         .join('\n'),
+    ]);
+  }
+
+  if (payload.currentFinding?.handTelemetry) {
+    const ht = payload.currentFinding.handTelemetry;
+    const fmt = (n: number) => `${n >= 0 ? '+' : ''}${n}%`;
+    findingRows.push([
+      'Hand Movement Capture',
+      sanitizePdfText(
+        `Left Hand: Pos (${ht.left.xPct}%, ${ht.left.yPct}%) vs Ref (${ht.left.trainerXPct}%, ${ht.left.trainerYPct}%) | Drift ${fmt(ht.left.driftX)}X, ${fmt(ht.left.driftY)}Y | Speed ${ht.left.speedPct}% [${ht.left.status}]\n` +
+          `Right Hand: Pos (${ht.right.xPct}%, ${ht.right.yPct}%) vs Ref (${ht.right.trainerXPct}%, ${ht.right.trainerYPct}%) | Drift ${fmt(ht.right.driftX)}X, ${fmt(ht.right.driftY)}Y | Speed ${ht.right.speedPct}% [${ht.right.status}]\n` +
+          `Coordination: Symmetry ${ht.symmetryPct}% | Pace: ${ht.paceLabel} | Focus: ${ht.dominantDriftSide}`
+      ),
     ]);
   }
 
@@ -686,6 +811,9 @@ export async function downloadMonitoringPdfReport(payload: PdfReportPayload): Pr
                   }): ${sanitizePdfText(mm.detail)}`
                 );
               });
+            }
+            if (item.handTelemetry) {
+              detailLines.push(`Hand Capture: ${sanitizePdfText(item.handTelemetry.captureSummary)}`);
             }
             return [
               `${item.employeeTime.toFixed(1)}s`,

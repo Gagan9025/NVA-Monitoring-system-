@@ -2,6 +2,12 @@
 @tailwind components;
 @tailwind utilities;
 
+html,
+body {
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+}
+
 @page {
   size: A4 portrait;
   margin: 12mm;

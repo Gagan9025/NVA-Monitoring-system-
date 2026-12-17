@@ -82,18 +82,18 @@ const STATUS_THEMES = {
 const PROCESS_STEPS = [
   {
     stepNumber: 1,
-    stepName: 'Picking & Tag Check',
+    stepName: 'Picking Fabric & Tag Check',
     trainerStart: 0,
     trainerEnd: 7,
-    expectedAction: 'Pick garment from Bin A with two hands and inspect collar size & care tag under task lamp.',
+    expectedAction: 'Pick fabric from Bin A with two hands (valid supporting work) and inspect collar/care tag under task lamp.',
     toolsRequired: 'Inspection Lamp, Anti-Static Gloves',
   },
   {
     stepNumber: 2,
-    stepName: 'Seam & Fabric Alignment',
+    stepName: 'Stitching & Seam Alignment',
     trainerStart: 7,
     trainerEnd: 14,
-    expectedAction: 'Spread garment flat on alignment grid, smooth shoulder seams, and align hem to 0mm datum line.',
+    expectedAction: 'Perform steady garment stitching and seam alignment on grid datum without dropping fabric.',
     toolsRequired: 'Calibrated Grid Table, Seam Gauge',
   },
   {
@@ -101,10 +101,43 @@ const PROCESS_STEPS = [
     stepName: 'Final Folding & Pressing',
     trainerStart: 14,
     trainerEnd: 21,
-    expectedAction: 'Use folding board for symmetric 1/3 folds, apply 2-second thermal press, and stack in QC Tray.',
+    expectedAction: 'Use folding board for symmetric folds, apply 2-second thermal press, and stack in QC Tray without dropping.',
     toolsRequired: 'Folding Board, Low-Temp Press Pad',
   },
 ];
+
+const WORK_PROCESS_CONDITIONS = {
+  STITCHING: {
+    activityType: 'Stitching',
+    workValidity: 'VALID',
+    workSegregation: 'VA',
+    ruleText: 'Valid Work (Value-Added VA) — Direct garment stitching transformation.',
+  },
+  PICKING_FABRIC: {
+    activityType: 'Picking Fabric',
+    workValidity: 'VALID',
+    workSegregation: 'NVAR',
+    ruleText: 'Valid Supporting Work (NVAR) — Necessary fabric pickup & positioning.',
+  },
+  GARMENT_ALIGNMENT: {
+    activityType: 'Garment Alignment & Folding',
+    workValidity: 'VALID',
+    workSegregation: 'VA',
+    ruleText: 'Valid Work (Value-Added VA) — Controlled garment alignment & finishing.',
+  },
+  DROPPING_GARMENT: {
+    activityType: 'Dropping Garment',
+    workValidity: 'NOT_NEEDED',
+    workSegregation: 'NVA',
+    ruleText: 'Not Needed Work (NVA Waste) — Dropped garment, slip or unnecessary re-pick.',
+  },
+  PROCESS_DEVIATION: {
+    activityType: 'Mishandling / Deviation',
+    workValidity: 'NOT_NEEDED',
+    workSegregation: 'NVA',
+    ruleText: 'Not Needed Work (NVA Waste) — Unnecessary motion, creasing or visibility block.',
+  },
+};
 
 // ============================================================================
 // 2. CLIENT-SIDE COMPUTER VISION FRAME COMPARATOR (WORKS OFFLINE / NO API KEY)
@@ -219,6 +252,173 @@ function computeSceneCompatibility(tr, emp) {
   return { histIntersection, layoutCorr };
 }
 
+function detectHandHalf(cur, prev, ref, xStart, xEnd) {
+  const yStart = Math.floor(CV_H * 0.16);
+  const yEnd = Math.floor(CV_H * 0.94);
+
+  let sumW = 0;
+  let sumX = 0;
+  let sumY = 0;
+  let motionSum = 0;
+  let pxCount = 0;
+  const pts = [];
+
+  for (let y = yStart; y < yEnd; y++) {
+    for (let x = xStart; x < xEnd; x++) {
+      const idx = y * CV_W + x;
+      const edge =
+        (Math.abs(cur.luma[idx + 1] - cur.luma[idx - 1]) +
+          Math.abs(cur.luma[idx + CV_W] - cur.luma[idx - CV_W])) /
+        510;
+      const motion = prev ? Math.abs(cur.luma[idx] - prev[idx]) / 255 : 0;
+      const refDiff = ref
+        ? Math.abs((cur.luma[idx] - cur.mean) - (ref.luma[idx] - ref.mean)) / 255
+        : 0;
+
+      motionSum += motion;
+      pxCount++;
+
+      const weight =
+        motion > 0.045
+          ? motion * 5.0 + edge * 0.8
+          : edge > 0.08 || refDiff > 0.12
+            ? edge * 0.65 + refDiff * 0.85
+            : 0;
+
+      if (weight > 0.05) {
+        sumW += weight;
+        sumX += x * weight;
+        sumY += y * weight;
+        pts.push({ x, y, weight });
+      }
+    }
+  }
+
+  const defaultX = ((xStart + xEnd) / 2 / CV_W) * 100;
+  const defaultY = 58;
+
+  if (sumW <= 0.01) {
+    return {
+      xPct: Math.round(defaultX),
+      yPct: defaultY,
+      speedPct: 0,
+      active: false,
+      box: { x: Math.max(4, defaultX - 10), y: defaultY - 12, w: 20, h: 24 },
+    };
+  }
+
+  const cx = sumX / sumW;
+  const cy = sumY / sumW;
+
+  let varX = 0;
+  let varY = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    varX += p.weight * dx * dx;
+    varY += p.weight * dy * dy;
+  }
+
+  const sigmaXPct = (Math.sqrt(varX / sumW) / CV_W) * 100;
+  const sigmaYPct = (Math.sqrt(varY / sumW) / CV_H) * 100;
+
+  const xPct = Math.round(Math.max(6, Math.min(94, (cx / CV_W) * 100)));
+  const yPct = Math.round(Math.max(18, Math.min(90, (cy / CV_H) * 100)));
+  const wPct = Math.round(Math.max(12, Math.min(26, sigmaXPct * 2.1)));
+  const hPct = Math.round(Math.max(15, Math.min(30, sigmaYPct * 2.1)));
+
+  const avgMotion = pxCount > 0 ? motionSum / pxCount : 0;
+  const speedPct = prev ? Math.min(100, Math.round(avgMotion * 520)) : 0;
+
+  return {
+    xPct,
+    yPct,
+    speedPct,
+    active: prev ? speedPct >= 10 : true,
+    box: {
+      x: Math.round(Math.max(3, Math.min(96 - wPct, xPct - wPct / 2))),
+      y: Math.round(Math.max(8, Math.min(90 - hPct, yPct - hPct / 2))),
+      w: wPct,
+      h: hPct,
+    },
+  };
+}
+
+function computeZoneHotspotBox(tr, emp, prevEmpLuma, zoneKey, label) {
+  let xMin = 2;
+  let xMax = CV_W - 2;
+  let yMin = 6;
+  let yMax = CV_H - 4;
+
+  if (zoneKey === 'BODY') {
+    xMin = Math.floor(CV_W * 0.22);
+    xMax = Math.floor(CV_W * 0.78);
+    yMin = 4;
+    yMax = Math.floor(CV_H * 0.56);
+  } else if (zoneKey === 'FABRIC') {
+    xMin = Math.floor(CV_W * 0.16);
+    xMax = Math.floor(CV_W * 0.84);
+    yMin = Math.floor(CV_H * 0.44);
+    yMax = CV_H - 3;
+  }
+
+  let sumW = 0;
+  let sumX = 0;
+  let sumY = 0;
+  const pts = [];
+
+  for (let y = yMin; y < yMax; y++) {
+    for (let x = xMin; x < xMax; x++) {
+      const idx = y * CV_W + x;
+      const lumaDiff = Math.abs((tr.luma[idx] - tr.mean) - (emp.luma[idx] - emp.mean)) / 255;
+      const empEdge =
+        (Math.abs(emp.luma[idx + 1] - emp.luma[idx - 1]) +
+          Math.abs(emp.luma[idx + CV_W] - emp.luma[idx - CV_W])) /
+        510;
+      const trEdge =
+        (Math.abs(tr.luma[idx + 1] - tr.luma[idx - 1]) +
+          Math.abs(tr.luma[idx + CV_W] - tr.luma[idx - CV_W])) /
+        510;
+      const motion = prevEmpLuma ? Math.abs(emp.luma[idx] - prevEmpLuma[idx]) / 255 : 0;
+      const weight = lumaDiff * 1.3 + Math.abs(empEdge - trEdge) * 1.9 + motion * 1.1;
+
+      if (weight > 0.22) {
+        sumW += weight;
+        sumX += x * weight;
+        sumY += y * weight;
+        pts.push({ x, y, weight });
+      }
+    }
+  }
+
+  if (sumW <= 0.05) {
+    return { x: 26, y: 42, w: 32, h: 28, label };
+  }
+
+  const cx = sumX / sumW;
+  const cy = sumY / sumW;
+  let varX = 0;
+  let varY = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    varX += p.weight * (p.x - cx) * (p.x - cx);
+    varY += p.weight * (p.y - cy) * (p.y - cy);
+  }
+  const wPct = Math.round(Math.max(16, Math.min(36, (Math.sqrt(varX / sumW) / CV_W) * 210)));
+  const hPct = Math.round(Math.max(18, Math.min(36, (Math.sqrt(varY / sumW) / CV_H) * 210)));
+  const cxPct = (cx / CV_W) * 100;
+  const cyPct = (cy / CV_H) * 100;
+
+  return {
+    x: Math.round(Math.max(3, Math.min(96 - wPct, cxPct - wPct / 2))),
+    y: Math.round(Math.max(6, Math.min(88 - hPct, cyPct - hPct / 2))),
+    w: wPct,
+    h: hPct,
+    label: `${label} (${Math.round(cxPct)}%, ${Math.round(cyPct)}%)`,
+  };
+}
+
 function evaluateUploadedVideoFrames(
   trCanvas,
   empCanvas,
@@ -226,7 +426,9 @@ function evaluateUploadedVideoFrames(
   empVid,
   sampledSec,
   durationSec,
-  prevEmpLuma
+  prevEmpLuma,
+  prevTrLuma,
+  prevHandCoords
 ) {
   const tr = extractFrameMetrics(trCanvas, trVid);
   const emp = extractFrameMetrics(empCanvas, empVid);
@@ -248,6 +450,8 @@ function evaluateUploadedVideoFrames(
           : 'Camera obstructed or frozen low-contrast frame';
     return {
       nextEmpLuma: emp.luma,
+      nextTrLuma: tr.luma,
+      nextHandCoords: prevHandCoords || null,
       finding: {
         stepNumber: activeStep.stepNumber,
         stepName: activeStep.stepName,
@@ -255,6 +459,10 @@ function evaluateUploadedVideoFrames(
         employeeTime: sampledSec,
         color: 'GREY',
         confidence: 0.45,
+        workActivity: {
+          ...WORK_PROCESS_CONDITIONS.PROCESS_DEVIATION,
+          activityType: 'Visibility / Idle Delay',
+        },
         mistakeHeadline: 'UNABLE TO ASSESS — Video Visibility Issue',
         mismatchPoints: [
           `Video Visibility: Poor working condition — ${reason}.`,
@@ -289,6 +497,8 @@ function evaluateUploadedVideoFrames(
   if (isUnrelatedVideo) {
     return {
       nextEmpLuma: emp.luma,
+      nextTrLuma: tr.luma,
+      nextHandCoords: prevHandCoords || null,
       finding: {
         stepNumber: activeStep.stepNumber,
         stepName: activeStep.stepName,
@@ -296,6 +506,10 @@ function evaluateUploadedVideoFrames(
         employeeTime: sampledSec,
         color: 'RED',
         confidence: 0.94,
+        workActivity: {
+          ...WORK_PROCESS_CONDITIONS.PROCESS_DEVIATION,
+          activityType: 'Wrong Scene / Video Mismatch',
+        },
         mistakeHeadline: 'VIDEO MISMATCH — Unrelated Video or Wrong Scene',
         mismatchPoints: [
           'Video Mismatch: The Employee video does not match the Trainer workstation or task.',
@@ -409,13 +623,94 @@ function evaluateUploadedVideoFrames(
     (cellGrid[0][1] + cellGrid[0][2] * 1.2 + cellGrid[0][3] + cellGrid[1][2] * 0.8) / 4;
   const shoulderAsymmetry = Math.abs(empEdgeGrid[0][1] - empEdgeGrid[0][3]);
 
-  // Hand Movement (Left & right hand corridors: rows 1..2, cols 0..1 and 3..4)
+  // Hand Movement (Exact pixel-level Left & Right hand tracking + Trainer drift vectors)
+  const halfMid = Math.floor(CV_W / 2);
+  const trLeftHand = detectHandHalf(tr, prevTrLuma, null, 2, halfMid - 2);
+  const trRightHand = detectHandHalf(tr, prevTrLuma, null, halfMid + 2, CV_W - 2);
+  const empLeftHand = detectHandHalf(emp, prevEmpLuma, tr, 2, halfMid - 2);
+  const empRightHand = detectHandHalf(emp, prevEmpLuma, tr, halfMid + 2, CV_W - 2);
+
+  const leftDriftX = empLeftHand.xPct - trLeftHand.xPct;
+  const leftDriftY = empLeftHand.yPct - trLeftHand.yPct;
+  const leftDriftDist = Math.round(Math.hypot(leftDriftX, leftDriftY));
+
+  const rightDriftX = empRightHand.xPct - trRightHand.xPct;
+  const rightDriftY = empRightHand.yPct - trRightHand.yPct;
+  const rightDriftDist = Math.round(Math.hypot(rightDriftX, rightDriftY));
+
   const leftHandScore = (cellGrid[1][0] + cellGrid[1][1] + cellGrid[2][0]) / 3;
   const rightHandScore = (cellGrid[1][3] + cellGrid[1][4] + cellGrid[2][4]) / 3;
   const handScore = Math.max(leftHandScore, rightHandScore) * 0.65 + ((leftHandScore + rightHandScore) / 2) * 0.35;
   const handAsymmetry = Math.abs(leftHandScore - rightHandScore);
   const avgMotion = totalMotion / (GRID_COLS * GRID_ROWS);
   const isRushedHands = prevEmpLuma && avgMotion > 0.14;
+  const isSlowHands = prevEmpLuma && avgMotion < 0.018;
+
+  const speedDiffPct = Math.abs(empLeftHand.speedPct - empRightHand.speedPct);
+  const symmetryPct = Math.max(0, Math.min(100, Math.round(100 - speedDiffPct * 0.7 - handAsymmetry * 95)));
+  const paceLabel = isRushedHands
+    ? 'Rushed / Jerky'
+    : isSlowHands
+      ? 'Slow / Hesitant'
+      : 'Steady SOP Rhythm';
+
+  const leftStatus = !empLeftHand.active && prevEmpLuma
+    ? 'Idle'
+    : leftDriftDist >= 16 || leftHandScore >= 0.34
+      ? 'Off-Path'
+      : leftDriftDist >= 9 || leftHandScore >= 0.22
+        ? 'Minor Drift'
+        : 'Aligned';
+
+  const rightStatus = !empRightHand.active && prevEmpLuma
+    ? 'Idle'
+    : rightDriftDist >= 16 || rightHandScore >= 0.34
+      ? 'Off-Path'
+      : rightDriftDist >= 9 || rightHandScore >= 0.22
+        ? 'Minor Drift'
+        : 'Aligned';
+
+  const dominantHandSide =
+    leftHandScore > rightHandScore + 0.04 || leftDriftDist > rightDriftDist + 4
+      ? 'Left'
+      : rightHandScore > leftHandScore + 0.04 || rightDriftDist > leftDriftDist + 4
+        ? 'Right'
+        : 'Both';
+
+  const activeHandTarget = dominantHandSide === 'Right' ? empRightHand : empLeftHand;
+  const activeHandDriftX = dominantHandSide === 'Right' ? rightDriftX : leftDriftX;
+  const activeHandDriftY = dominantHandSide === 'Right' ? rightDriftY : leftDriftY;
+  const formatDelta = (n) => `${n >= 0 ? '+' : ''}${n}%`;
+
+  const handTelemetry = {
+    left: {
+      xPct: empLeftHand.xPct,
+      yPct: empLeftHand.yPct,
+      trainerXPct: trLeftHand.xPct,
+      trainerYPct: trLeftHand.yPct,
+      driftX: leftDriftX,
+      driftY: leftDriftY,
+      driftDist: leftDriftDist,
+      speedPct: empLeftHand.speedPct,
+      status: leftStatus,
+    },
+    right: {
+      xPct: empRightHand.xPct,
+      yPct: empRightHand.yPct,
+      trainerXPct: trRightHand.xPct,
+      trainerYPct: trRightHand.yPct,
+      driftX: rightDriftX,
+      driftY: rightDriftY,
+      driftDist: rightDriftDist,
+      speedPct: empRightHand.speedPct,
+      status: rightStatus,
+    },
+    symmetryPct,
+    paceLabel,
+    dominantDriftSide:
+      dominantHandSide === 'Left' ? 'Left Hand' : dominantHandSide === 'Right' ? 'Right Hand' : 'Balanced',
+    captureSummary: `L (${empLeftHand.xPct}%,${empLeftHand.yPct}%) ${leftStatus} [${formatDelta(leftDriftX)}X,${formatDelta(leftDriftY)}Y] | R (${empRightHand.xPct}%,${empRightHand.yPct}%) ${rightStatus} [${formatDelta(rightDriftX)}X,${formatDelta(rightDriftY)}Y] | Sym ${symmetryPct}%`,
+  };
 
   // Fabric Handling (Lower workbench / folding & alignment area: row 2 cols 1..3 + row 1 col 2)
   const fabricScore =
@@ -423,30 +718,37 @@ function evaluateUploadedVideoFrames(
   const fabricWrinkleDelta =
     empEdgeGrid[2][2] + empEdgeGrid[2][1] - (trEdgeGrid[2][2] + trEdgeGrid[2][1]);
 
+  const handBoxLabel = `${dominantHandSide === 'Right' ? 'R-HAND' : 'L-HAND'}: ${formatDelta(activeHandDriftX)}X, ${formatDelta(activeHandDriftY)}Y`;
+  const fabricHotspot = computeZoneHotspotBox(tr, emp, prevEmpLuma, 'FABRIC', 'FABRIC ZONE');
+  const bodyHotspot = computeZoneHotspotBox(tr, emp, prevEmpLuma, 'BODY', 'POSTURE ZONE');
+
   const categories = [
     {
       key: 'HAND',
       label: 'Hand Movement',
-      area: leftHandScore >= rightHandScore ? 'Left Hand Corridor' : 'Right Hand Corridor',
+      area:
+        dominantHandSide === 'Right'
+          ? `Right Hand (${empRightHand.xPct}%, ${empRightHand.yPct}%)`
+          : `Left Hand (${empLeftHand.xPct}%, ${empLeftHand.yPct}%)`,
       score: handScore,
-      box:
-        leftHandScore >= rightHandScore
-          ? { x: 8, y: 34, w: 30, h: 40, label: 'HAND MOVEMENT: Left Side Drift' }
-          : { x: 60, y: 34, w: 30, h: 40, label: 'HAND MOVEMENT: Right Side Drift' },
+      box: {
+        ...activeHandTarget.box,
+        label: handBoxLabel,
+      },
       issue:
         handAsymmetry > 0.14
-          ? `Hand Movement: Asymmetric/single-hand handling (${leftHandScore > rightHandScore ? 'left' : 'right'} hand off SOP path).`
+          ? `Hand Movement: Asymmetric handling — ${dominantHandSide} hand drifted ${formatDelta(activeHandDriftX)} X, ${formatDelta(activeHandDriftY)} Y (Symmetry ${symmetryPct}%).`
           : isRushedHands
-            ? 'Hand Movement: Fast or jerky hand pace detected compared to Trainer rhythm.'
-            : 'Hand Movement: Hand placement and reach diverge from Trainer grip standard.',
-      ok: 'Hand Movement: Balanced two-hand coordination matches Trainer.',
+            ? `Hand Movement: Rushed/jerky pace (L ${empLeftHand.speedPct}%, R ${empRightHand.speedPct}%) vs Trainer rhythm.`
+            : `Hand Movement: ${dominantHandSide} hand at (${activeHandTarget.xPct}%, ${activeHandTarget.yPct}%) diverges by ${formatDelta(activeHandDriftX)} X, ${formatDelta(activeHandDriftY)} Y from Trainer.`,
+      ok: `Hand Movement: Two-hand coordination aligned (Symmetry ${symmetryPct}%, ${paceLabel}).`,
     },
     {
       key: 'FABRIC',
       label: 'Fabric Handling',
-      area: 'Workbench / Garment Surface',
+      area: `Workbench (${Math.round(fabricHotspot.x + fabricHotspot.w / 2)}%, ${Math.round(fabricHotspot.y + fabricHotspot.h / 2)}%)`,
       score: fabricScore,
-      box: { x: 26, y: 54, w: 48, h: 36, label: 'FABRIC HANDLING: Alignment Issue' },
+      box: fabricHotspot,
       issue:
         fabricWrinkleDelta > 0.03
           ? 'Fabric Handling: Garment appears bunched or creased; needs smooth spreading on table.'
@@ -458,7 +760,7 @@ function evaluateUploadedVideoFrames(
       label: 'Body Language',
       area: 'Upper Torso & Shoulders',
       score: bodyScore,
-      box: { x: 30, y: 8, w: 40, h: 44, label: 'BODY LANGUAGE: Posture Drift' },
+      box: bodyHotspot,
       issue:
         shoulderAsymmetry > 0.04
           ? 'Body Language: Uneven shoulder tilt / sideways lean compared to upright reference posture.'
@@ -476,8 +778,62 @@ function evaluateUploadedVideoFrames(
   const meanScore = totalScore / (GRID_COLS * GRID_ROWS);
   const combinedScore = Math.min(1, meanScore * 0.4 + top3Mean * 0.6);
 
-  // Build concise, informative points covering Fabric Handling, Hand Movement, Body Language & Visibility
-  const points = [];
+  // 5. Work Process Activity Segregation:
+  //    - Stitching -> Valid Work (VA)
+  //    - Picking Fabric -> Valid Supporting Work (NVAR)
+  //    - Dropping Garment / Mishandling -> Not Needed Work (NVA Waste)
+  const lowerRowMotion = (motionGrid[2][1] + motionGrid[2][2] + motionGrid[2][3]) / 3;
+  const centerEdgeDrop =
+    trEdgeGrid[1][2] + trEdgeGrid[2][2] - (empEdgeGrid[1][2] + empEdgeGrid[2][2]);
+  const leftDropY = prevHandCoords ? empLeftHand.yPct - prevHandCoords.leftY : 0;
+  const rightDropY = prevHandCoords ? empRightHand.yPct - prevHandCoords.rightY : 0;
+  const isDownwardDrop =
+    (leftDropY >= 10 && empLeftHand.yPct >= 66) ||
+    (rightDropY >= 10 && empRightHand.yPct >= 66);
+  const isLowerSurgeMismatch = lowerRowMotion > 0.095 && fabricScore >= 0.34;
+  const isGarmentDrop =
+    combinedScore >= 0.34 &&
+    (isDownwardDrop || isLowerSurgeMismatch || (fabricScore >= 0.42 && centerEdgeDrop > 0.03));
+
+  const isPickingMotion =
+    !isGarmentDrop &&
+    (activeStep.stepNumber === 1 ||
+      empLeftHand.xPct < 24 ||
+      empRightHand.xPct > 76 ||
+      (prevHandCoords && (leftDropY <= -6 || rightDropY <= -6)));
+
+  const isStitchingMotion =
+    !isGarmentDrop &&
+    !isPickingMotion &&
+    (activeStep.stepNumber === 2 ||
+      (empLeftHand.xPct >= 22 &&
+        empRightHand.xPct <= 78 &&
+        empLeftHand.yPct >= 38 &&
+        empRightHand.yPct <= 78));
+
+  let workActivity;
+  if (isGarmentDrop) {
+    workActivity = WORK_PROCESS_CONDITIONS.DROPPING_GARMENT;
+  } else if (combinedScore >= 0.38) {
+    workActivity = WORK_PROCESS_CONDITIONS.PROCESS_DEVIATION;
+  } else if (isPickingMotion) {
+    workActivity = WORK_PROCESS_CONDITIONS.PICKING_FABRIC;
+  } else if (isStitchingMotion) {
+    workActivity =
+      combinedScore >= 0.24
+        ? { ...WORK_PROCESS_CONDITIONS.STITCHING, workSegregation: 'NVAR' }
+        : WORK_PROCESS_CONDITIONS.STITCHING;
+  } else {
+    workActivity =
+      combinedScore >= 0.24
+        ? { ...WORK_PROCESS_CONDITIONS.GARMENT_ALIGNMENT, workSegregation: 'NVAR' }
+        : WORK_PROCESS_CONDITIONS.GARMENT_ALIGNMENT;
+  }
+
+  const nextHandCoords = { leftY: empLeftHand.yPct, rightY: empRightHand.yPct };
+
+  // Build concise, informative points covering Work Activity, Fabric, Hands, Body & Visibility
+  const points = [`Work Process: ${workActivity.activityType} — ${workActivity.ruleText}`];
   const identifiedMismatches = [];
   for (const cat of categories) {
     if (cat.score >= 0.24) {
@@ -495,9 +851,54 @@ function evaluateUploadedVideoFrames(
   }
   points.push(visibilitySentence);
 
+  if (isGarmentDrop) {
+    const dropBox = computeZoneHotspotBox(tr, emp, prevEmpLuma, 'FABRIC', 'GARMENT DROP');
+    return {
+      nextEmpLuma: emp.luma,
+      nextTrLuma: tr.luma,
+      nextHandCoords,
+      finding: {
+        stepNumber: activeStep.stepNumber,
+        stepName: activeStep.stepName,
+        trainerTime: trVid.currentTime,
+        employeeTime: sampledSec,
+        color: 'RED',
+        confidence: Number(Math.min(0.97, 0.86 + (combinedScore - 0.34) * 0.28).toFixed(2)),
+        mistakeHeadline: 'NOT NEEDED (NVA) — Dropping Garment Detected',
+        mismatchPoints: points,
+        mismatchCategory: 'Dropping Garment (Not Needed Work)',
+        identifiedMismatches: [
+          {
+            category: 'Dropping Garment',
+            area: dropBox.label,
+            detail:
+              'Garment slipped or dropped out of controlled handling zone; causes unnecessary re-picking waste (NVA).',
+            deltaPct: Math.round(Math.max(fabricScore, combinedScore) * 100),
+            severity: 'RED',
+          },
+          ...identifiedMismatches,
+        ],
+        exactObservation:
+          'Dropping the garment detected — not needed work (NVA waste); operator must maintain continuous two-hand fabric control.',
+        expectedAction: activeStep.expectedAction,
+        actualAction: 'Garment dropped or slipped downward off workbench standard path.',
+        pointerBox: dropBox,
+        handTelemetry,
+        workActivity,
+        workingConditions: {
+          lighting: visibilityCondition,
+          ergonomics: 'Sudden Downward Reach / Drop',
+          safety: 'Garment Drop — NVA Waste',
+        },
+      },
+    };
+  }
+
   if (combinedScore < 0.24 && primary.score < 0.26) {
     return {
       nextEmpLuma: emp.luma,
+      nextTrLuma: tr.luma,
+      nextHandCoords,
       finding: {
         stepNumber: activeStep.stepNumber,
         stepName: activeStep.stepName,
@@ -507,9 +908,9 @@ function evaluateUploadedVideoFrames(
         confidence: Number((0.96 - combinedScore * 0.35).toFixed(2)),
         mistakeHeadline: isBlurry
           ? 'MINOR CHECK — Camera Focus Slightly Soft'
-          : 'OK — Matches Trainer Standard',
+          : `VALID (${workActivity.workSegregation}) — ${workActivity.activityType}`,
         mismatchPoints: points,
-        mismatchCategory: isBlurry ? 'Video Visibility' : 'None (Matched)',
+        mismatchCategory: isBlurry ? 'Video Visibility' : `${workActivity.activityType} (Valid)`,
         identifiedMismatches: isBlurry
           ? [
             {
@@ -522,10 +923,12 @@ function evaluateUploadedVideoFrames(
           : [],
         exactObservation: isBlurry
           ? 'Posture and handling match, though camera focus is slightly soft.'
-          : 'OK — Fabric handling, hand movement, and body language match Trainer reference.',
+          : `${workActivity.activityType} verified as VALID (${workActivity.workSegregation}) matching Trainer standard.`,
         expectedAction: activeStep.expectedAction,
-        actualAction: `Smooth ${activeStep.stepName.toLowerCase()} with aligned posture and two-hand control.`,
+        actualAction: `${workActivity.activityType} performed cleanly with aligned posture and two-hand control.`,
         pointerBox: null,
+        handTelemetry,
+        workActivity,
         workingConditions: {
           lighting: visibilityCondition,
           ergonomics: 'Balanced Posture & Hands',
@@ -554,6 +957,8 @@ function evaluateUploadedVideoFrames(
   if (combinedScore < 0.38) {
     return {
       nextEmpLuma: emp.luma,
+      nextTrLuma: tr.luma,
+      nextHandCoords,
       finding: {
         stepNumber: activeStep.stepNumber,
         stepName: activeStep.stepName,
@@ -561,14 +966,16 @@ function evaluateUploadedVideoFrames(
         employeeTime: sampledSec,
         color: 'YELLOW',
         confidence: Number((0.8 + (combinedScore - 0.24) * 0.6).toFixed(2)),
-        mistakeHeadline: `MINOR DEVIATION — ${affectedSummary}`,
+        mistakeHeadline: `${workActivity.workValidity === 'VALID' ? 'VALID SUPPORTING (NVAR)' : 'MINOR DEVIATION'} — ${workActivity.activityType}`,
         mismatchPoints: points,
-        mismatchCategory: affectedSummary,
+        mismatchCategory: `${workActivity.activityType} (${affectedSummary})`,
         identifiedMismatches,
-        exactObservation: primary.issue,
+        exactObservation: `${workActivity.activityType}: ${primary.issue}`,
         expectedAction: activeStep.expectedAction,
         actualAction: primary.issue,
         pointerBox: primary.box,
+        handTelemetry,
+        workActivity,
         workingConditions: {
           lighting: visibilityCondition,
           ergonomics: bodyScore >= 0.24 ? 'Posture Drift' : 'Minor Reach Strain',
@@ -580,6 +987,8 @@ function evaluateUploadedVideoFrames(
 
   return {
     nextEmpLuma: emp.luma,
+    nextTrLuma: tr.luma,
+    nextHandCoords,
     finding: {
       stepNumber: activeStep.stepNumber,
       stepName: activeStep.stepName,
@@ -587,14 +996,16 @@ function evaluateUploadedVideoFrames(
       employeeTime: sampledSec,
       color: 'RED',
       confidence: Number(Math.min(0.97, 0.85 + (combinedScore - 0.38) * 0.3).toFixed(2)),
-      mistakeHeadline: `DATA MISMATCH — ${affectedSummary} Issue`,
+      mistakeHeadline: `NOT NEEDED (NVA) — ${affectedSummary} Issue`,
       mismatchPoints: points,
-      mismatchCategory: affectedSummary,
+      mismatchCategory: `${workActivity.activityType} (${affectedSummary})`,
       identifiedMismatches,
       exactObservation: primary.issue,
       expectedAction: activeStep.expectedAction,
       actualAction: `${primary.issue} ${secondary.score >= 0.28 ? secondary.issue : ''}`.trim(),
       pointerBox: primary.box,
+      handTelemetry,
+      workActivity,
       workingConditions: {
         lighting: visibilityCondition,
         ergonomics: bodyScore >= 0.28 ? 'Posture Correction Needed' : 'Technique Mismatch',
@@ -670,6 +1081,8 @@ function ThreeSquareIndicator({ activeColor, isReference = false }) {
 
 function classifyCycleCategory(finding) {
   if (!finding) return 'NVA';
+  const seg = finding?.workActivity?.workSegregation;
+  if (seg === 'VA' || seg === 'NVAR' || seg === 'NVA') return seg;
   if (finding.color === 'GREEN') return 'VA';
   if (finding.color === 'YELLOW') return 'NVAR';
   return 'NVA';
@@ -714,6 +1127,8 @@ export default function App() {
   const cvTrainerCanvasRef = useRef(null);
   const cvEmployeeCanvasRef = useRef(null);
   const prevEmpLumaRef = useRef(null);
+  const prevTrLumaRef = useRef(null);
+  const prevHandCoordsRef = useRef(null);
   const lastGeminiCallRef = useRef(0);
   const lastCycleSampleTimeRef = useRef(null);
   const inFlightRef = useRef(false);
@@ -784,6 +1199,11 @@ export default function App() {
 
       if (shouldRecordCycle && stepDeltaSec > 0) {
         const category = classifyCycleCategory(finding);
+        const workAct = finding.workActivity || {
+          activityType: category === 'VA' ? 'Stitching' : category === 'NVAR' ? 'Picking Fabric' : 'Mishandling / Deviation',
+          workValidity: category === 'NVA' ? 'NOT_NEEDED' : 'VALID',
+          workSegregation: category,
+        };
         setCycleSamples((prev) => [
           ...prev,
           {
@@ -793,6 +1213,8 @@ export default function App() {
             stepNumber: finding.stepNumber || 1,
             stepName: finding.stepName || 'Process Step',
             category,
+            activityType: workAct.activityType,
+            workValidity: workAct.workValidity,
             color: finding.color,
             headline: finding.mistakeHeadline,
           },
@@ -902,16 +1324,20 @@ export default function App() {
           }
           lastCycleSampleTimeRef.current = sampledSec;
         }
-        const { finding: localFinding, nextEmpLuma } = evaluateUploadedVideoFrames(
+        const { finding: localFinding, nextEmpLuma, nextTrLuma, nextHandCoords } = evaluateUploadedVideoFrames(
           cvTrainerCanvasRef.current,
           cvEmployeeCanvasRef.current,
           trVid,
           empVid,
           sampledSec,
           durationSec,
-          prevEmpLumaRef.current
+          prevEmpLumaRef.current,
+          prevTrLumaRef.current,
+          prevHandCoordsRef.current
         );
         prevEmpLumaRef.current = nextEmpLuma;
+        prevTrLumaRef.current = nextTrLuma;
+        prevHandCoordsRef.current = nextHandCoords;
 
         const trimmedKey = geminiApiKey.trim();
         const now = performance.now();
@@ -940,13 +1366,22 @@ First verify:
 1) Are both videos from the same workstation/task? If Image 2 is a completely different scene or unrelated video, set color="RED" and clearly state "There is a video mismatch: uploaded video does not match the Trainer workstation."
 2) Is video visibility in good working condition (lighting, focus, glare, obstruction)? State this politely and clearly.
 3) Inspect exact details of:
-   - Fabric Handling (garment alignment, folding, smoothing, creases)
+   - Work Activity Segregation:
+     * "Stitching" -> VALID work (VA)
+     * "Picking Fabric" -> VALID supporting work (NVAR)
+     * "Garment Alignment & Folding" -> VALID work (VA/NVAR)
+     * "Dropping Garment" -> NOT_NEEDED waste (NVA, color="RED")
+     * "Mishandling / Deviation" -> NOT_NEEDED waste (NVA)
+   - Fabric Handling (garment alignment, folding, smoothing, creases, dropping)
    - Hand Movement (two-hand vs single-hand grip, coordination, speed, tool use)
    - Body Language (posture, shoulder tilt, lean, ergonomic stance)
 Respond in strict JSON:
 {
   "stepNumber": 1 | 2 | 3,
   "stepName": "Step Name",
+  "activityType": "Stitching" | "Picking Fabric" | "Garment Alignment & Folding" | "Dropping Garment" | "Mishandling / Deviation",
+  "workValidity": "VALID" | "NOT_NEEDED",
+  "workSegregation": "VA" | "NVAR" | "NVA",
   "color": "GREEN" | "YELLOW" | "RED" | "GREY",
   "confidence": 0.92,
   "mistakeHeadline": "Short clear headline (mention Fabric Handling / Hand Movement / Body Language / Video Mismatch)",
@@ -1000,6 +1435,23 @@ Respond in strict JSON:
                     ? parsed.mismatchPoints
                     : [parsed.exactObservation || localFinding.exactObservation];
 
+                const aiActivityType = parsed.activityType || localFinding.workActivity?.activityType || 'Stitching';
+                const aiValidity =
+                  parsed.workValidity === 'NOT_NEEDED' || /drop|mishandl|waste|mismatch/i.test(aiActivityType)
+                    ? 'NOT_NEEDED'
+                    : parsed.workValidity === 'VALID'
+                      ? 'VALID'
+                      : localFinding.workActivity?.workValidity || (color === 'RED' ? 'NOT_NEEDED' : 'VALID');
+                const aiSeg = ['VA', 'NVAR', 'NVA'].includes(parsed.workSegregation)
+                  ? parsed.workSegregation
+                  : aiValidity === 'NOT_NEEDED'
+                    ? 'NVA'
+                    : /picking/i.test(aiActivityType)
+                      ? 'NVAR'
+                      : color === 'GREEN'
+                        ? 'VA'
+                        : 'NVAR';
+
                 const aiFinding = {
                   stepNumber: parsed.stepNumber || localFinding.stepNumber,
                   stepName: parsed.stepName || localFinding.stepName,
@@ -1021,6 +1473,16 @@ Respond in strict JSON:
                       label: parsed.boxLabel || 'DATA MISMATCH',
                     }
                     : null,
+                  handTelemetry: localFinding.handTelemetry,
+                  workActivity: {
+                    activityType: aiActivityType,
+                    workValidity: aiValidity,
+                    workSegregation: aiSeg,
+                    ruleText:
+                      aiValidity === 'NOT_NEEDED'
+                        ? `Not Needed Work (${aiSeg} Waste) — ${aiActivityType}`
+                        : `Valid ${aiSeg === 'NVAR' ? 'Supporting ' : ''}Work (${aiSeg}) — ${aiActivityType}`,
+                  },
                   workingConditions: {
                     lighting: parsed.lighting || localFinding.workingConditions.lighting,
                     ergonomics: parsed.ergonomics || localFinding.workingConditions.ergonomics,
@@ -1062,6 +1524,8 @@ Respond in strict JSON:
     const url = URL.createObjectURL(file);
     trainerUrlRef.current = url;
     prevEmpLumaRef.current = null;
+    prevTrLumaRef.current = null;
+    prevHandCoordsRef.current = null;
     lastCycleSampleTimeRef.current = null;
     setTrainerVideoUrl(url);
     setTrainerFileName(file.name);
@@ -1098,6 +1562,8 @@ Respond in strict JSON:
     const url = URL.createObjectURL(file);
     employeeUrlRef.current = url;
     prevEmpLumaRef.current = null;
+    prevTrLumaRef.current = null;
+    prevHandCoordsRef.current = null;
     lastCycleSampleTimeRef.current = null;
     setEmployeeVideoUrl(url);
     setEmployeeFileName(file.name);
@@ -1201,6 +1667,8 @@ Respond in strict JSON:
       }
       window.setTimeout(() => {
         prevEmpLumaRef.current = null;
+        prevTrLumaRef.current = null;
+        prevHandCoordsRef.current = null;
         analyzeUploadedFrames(true);
       }, 120);
     }
@@ -1221,6 +1689,8 @@ Respond in strict JSON:
       trainerVideoRef.current.currentTime = 0;
     }
     prevEmpLumaRef.current = null;
+    prevTrLumaRef.current = null;
+    prevHandCoordsRef.current = null;
     lastCycleSampleTimeRef.current = null;
     setEmpTime(0);
     setTrainerTime(0);
@@ -1233,11 +1703,34 @@ Respond in strict JSON:
     let nvarSec = 0;
     let nvaSec = 0;
     const stepMap = new Map();
+    const activityMap = new Map();
 
     for (const sample of cycleSamples) {
       if (sample.category === 'VA') vaSec += sample.durationSec;
       else if (sample.category === 'NVAR') nvarSec += sample.durationSec;
       else nvaSec += sample.durationSec;
+
+      const actName =
+        sample.activityType ||
+        (sample.category === 'VA'
+          ? 'Stitching'
+          : sample.category === 'NVAR'
+            ? 'Picking Fabric'
+            : 'Dropping Garment');
+      const actValidity = sample.workValidity || (sample.category === 'NVA' ? 'NOT_NEEDED' : 'VALID');
+      const actKey = `${actName}::${actValidity}::${sample.category}`;
+      const existingAct = activityMap.get(actKey) || {
+        activityType: actName,
+        workValidity: actValidity,
+        segregation: sample.category,
+        durationSec: 0,
+        frames: 0,
+        firstTimeSec: sample.timeSec,
+      };
+      existingAct.durationSec += sample.durationSec;
+      existingAct.frames += 1;
+      existingAct.firstTimeSec = Math.min(existingAct.firstTimeSec, sample.timeSec);
+      activityMap.set(actKey, existingAct);
 
       const existing = stepMap.get(sample.stepNumber) || {
         stepNumber: sample.stepNumber,
@@ -1265,6 +1758,23 @@ Respond in strict JSON:
       totalFrames === 0 || totalSec <= 0
         ? 100
         : Math.round(((vaSec + nvarSec * 0.5) / totalSec) * 100);
+
+    const activityBreakdown = Array.from(activityMap.values())
+      .sort((a, b) => b.durationSec - a.durationSec)
+      .map((act) => ({
+        ...act,
+        pct: totalSec > 0 ? Math.round((act.durationSec / totalSec) * 100) : 0,
+      }));
+
+    const stitchingValidSec = activityBreakdown
+      .filter((a) => a.workValidity === 'VALID' && a.segregation === 'VA')
+      .reduce((acc, a) => acc + a.durationSec, 0);
+    const pickingValidSec = activityBreakdown
+      .filter((a) => a.workValidity === 'VALID' && a.segregation === 'NVAR')
+      .reduce((acc, a) => acc + a.durationSec, 0);
+    const notNeededWasteSec = activityBreakdown
+      .filter((a) => a.workValidity === 'NOT_NEEDED')
+      .reduce((acc, a) => acc + a.durationSec, 0);
 
     const indexedSteps = Array.from(stepMap.values())
       .sort((a, b) => a.stepNumber - b.stepNumber)
@@ -1300,6 +1810,10 @@ Respond in strict JSON:
       nvaPct,
       trainerMatchScore,
       indexedSteps,
+      activityBreakdown,
+      stitchingValidSec,
+      pickingValidSec,
+      notNeededWasteSec,
     };
   }, [cycleSamples]);
 
@@ -1388,52 +1902,52 @@ Respond in strict JSON:
             TOP HEADER & MODE SWITCHER
            ===================================================================== */}
         <header className="bg-slate-900/95 backdrop-blur-md border border-slate-800/90 rounded-xl p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 sm:gap-4 shadow-xl">
-          <div className="flex items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
             <div className="shrink-0 p-1 bg-white rounded-lg border border-red-700/60 shadow-[0_0_20px_rgba(220,38,38,0.25)]">
-              <AdityaBirlaLogo className="w-11 h-11 sm:w-14 sm:h-14" />
+              <AdityaBirlaLogo className="w-10 h-10 sm:w-12 sm:h-12 lg:w-14 lg:h-14" />
             </div>
             <div className="min-w-0 space-y-0.5 sm:space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base sm:text-xl font-black tracking-wide text-white truncate">
+                <h1 className="text-sm sm:text-lg lg:text-xl font-black tracking-wide text-white truncate">
                   NVA-Monitoring system
                 </h1>
               </div>
-              <p className="text-[11px] sm:text-xs text-slate-400 leading-snug">
+              <p className="text-[11px] sm:text-xs text-slate-400 leading-snug line-clamp-2 sm:line-clamp-none">
                 NVA Process Compliance, Ergonomics &amp; Mismatch Detection Suite
               </p>
             </div>
           </div>
 
           {/* Action Buttons & Dashboard View Switcher */}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap lg:justify-end items-stretch sm:items-center gap-2 text-xs w-full lg:w-auto">
             {/* Primary View Tabs */}
-            <div className="inline-flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800">
+            <div className="grid grid-cols-2 sm:inline-flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setActiveView('monitor')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition ${
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-md font-bold transition ${
                   activeView === 'monitor'
                     ? 'bg-cyan-500 text-slate-950 shadow'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
                 }`}
               >
                 <Video className="w-3.5 h-3.5 shrink-0" />
-                <span>Live Video Monitor</span>
+                <span className="truncate">Live Video Monitor</span>
               </button>
               <button
                 type="button"
                 onClick={() => setActiveView('dashboard')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition ${
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-md font-bold transition ${
                   activeView === 'dashboard'
                     ? 'bg-cyan-500 text-slate-950 shadow'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
                 }`}
               >
                 <BarChart3 className="w-3.5 h-3.5 shrink-0" />
-                <span>VA / NVAR / NVA</span>
+                <span className="truncate">VA / NVAR / NVA</span>
                 {cycleMetrics.totalFrames > 0 && (
                   <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono shrink-0 ${
                       activeView === 'dashboard'
                         ? 'bg-slate-950/20 text-slate-950'
                         : 'bg-cyan-500/20 text-cyan-300'
@@ -1445,51 +1959,53 @@ Respond in strict JSON:
               </button>
             </div>
 
-            <button
-              onClick={resetSession}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold border bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400 transition"
-            >
-              <Video className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Reset / New</span>
-            </button>
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+              <button
+                onClick={resetSession}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold border bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400 transition min-h-[38px]"
+              >
+                <Video className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Reset / New</span>
+              </button>
 
-            <button
-              onClick={() => {
-                setKeyDraft(geminiApiKey);
-                setShowKeyModal(true);
-              }}
-              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold border transition ${
-                geminiApiKey.trim()
-                  ? 'bg-cyan-600/20 text-cyan-300 border-cyan-500/60 hover:bg-cyan-600/30'
-                  : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
-              }`}
-              title="Optional: Add Gemini API Key for deep AI semantic analysis of fabric, hands & body language"
-            >
-              <KeyRound className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-              <span className="truncate">{geminiApiKey.trim() ? 'AI Vision Ready' : 'AI Vision Key'}</span>
-            </button>
+              <button
+                onClick={() => {
+                  setKeyDraft(geminiApiKey);
+                  setShowKeyModal(true);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold border transition min-h-[38px] ${
+                  geminiApiKey.trim()
+                    ? 'bg-cyan-600/20 text-cyan-300 border-cyan-500/60 hover:bg-cyan-600/30'
+                    : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
+                }`}
+                title="Optional: Add Gemini API Key for deep AI semantic analysis of fabric, hands & body language"
+              >
+                <KeyRound className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+                <span className="truncate">{geminiApiKey.trim() ? 'AI Vision Ready' : 'AI Vision Key'}</span>
+              </button>
 
-            <button
-              onClick={() => {
-                setActiveView('monitor');
-                setShowFinalReport((v) => !v);
-              }}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition"
-            >
-              <FileText className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-              <span className="truncate">Summary ({mistakeHistory.length})</span>
-            </button>
+              <button
+                onClick={() => {
+                  setActiveView('monitor');
+                  setShowFinalReport((v) => !v);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition min-h-[38px]"
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                <span className="truncate">Summary ({mistakeHistory.length})</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={handleExportPdf}
-              disabled={isExportingPdf}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 border border-emerald-400 transition shadow"
-              title="Download aligned A4 PDF report"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{isExportingPdf ? 'Generating PDF...' : 'Export PDF'}</span>
-            </button>
+              <button
+                type="button"
+                onClick={handleExportPdf}
+                disabled={isExportingPdf}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 border border-emerald-400 transition shadow min-h-[38px]"
+                title="Download aligned A4 PDF report"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isExportingPdf ? 'Generating...' : 'Export PDF'}</span>
+              </button>
+            </div>
           </div>
         </header>
 
@@ -1497,29 +2013,29 @@ Respond in strict JSON:
             WORKING CONDITIONS BAR
            ===================================================================== */}
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-2.5 sm:p-3 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-          <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
+          <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2 min-w-0">
             <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
               <Sun className="w-3 h-3 text-amber-400" /> VISIBILITY &amp; LIGHT
             </div>
-            <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
+            <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left min-w-0">
               {currentFinding?.workingConditions?.lighting || 'Good Working Condition'}
             </div>
           </div>
 
-          <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
+          <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2 min-w-0">
             <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
               <Hand className="w-3 h-3 text-cyan-400" /> ERGONOMICS
             </div>
-            <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
+            <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left min-w-0">
               {currentFinding?.workingConditions?.ergonomics || 'Balanced'}
             </div>
           </div>
 
-          <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
+          <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2 min-w-0">
             <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
               <ShieldCheck className="w-3 h-3 text-emerald-400" /> SAFETY / QC
             </div>
-            <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
+            <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left min-w-0">
               {currentFinding?.workingConditions?.safety || 'Verified'}
             </div>
           </div>
@@ -1671,23 +2187,23 @@ Respond in strict JSON:
                     Proportional breakdown of operator time during video inspection
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
                   <button
                     type="button"
                     onClick={handleExportPdf}
                     disabled={isExportingPdf}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold transition shadow"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold transition shadow min-h-[38px]"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    {isExportingPdf ? 'Generating PDF...' : 'Export PDF'}
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{isExportingPdf ? 'Generating...' : 'Export PDF'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveView('monitor')}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold transition shadow"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold transition shadow min-h-[38px]"
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    Back to Live Video Monitor
+                    <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Back to Monitor</span>
                   </button>
                 </div>
               </div>
@@ -1850,7 +2366,7 @@ Respond in strict JSON:
                           )}
                         </div>
 
-                        <div className="flex items-center gap-3 shrink-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
                           <span className="text-xs font-mono text-slate-300">
                             {formatCycleSeconds(step.totalSec)} ({step.frames} frames)
                           </span>
@@ -1890,7 +2406,7 @@ Respond in strict JSON:
                       </div>
 
                       {/* Aligned VA / NVAR / NVA Step Metrics */}
-                      <div className="grid grid-cols-3 gap-2 text-[11px]">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
                         <div className="bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
                           <span className="font-bold text-emerald-400">VA</span>
                           <span className="font-mono text-slate-200">
@@ -1915,6 +2431,133 @@ Respond in strict JSON:
                 </div>
               )}
             </section>
+
+            {/* WORK PROCESS SEGREGATION BY ACTIVITY CONDITION */}
+            <section className="bg-slate-900/95 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div>
+                  <h2 className="text-sm sm:text-base font-extrabold tracking-wide text-white uppercase flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                    WORK PROCESS SEGREGATION BY CONDITION
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Valid Work (Stitching VA &amp; Picking Fabric NVAR) vs. Not Needed Work (Dropping Garment NVA Waste)
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300">
+                  {cycleMetrics.activityBreakdown.length} Activity Class{cycleMetrics.activityBreakdown.length === 1 ? '' : 'es'}
+                </span>
+              </div>
+
+              {/* 3 Condition Rule Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div className="bg-slate-950 border border-emerald-500/40 rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-emerald-400">Stitching / Transformation</span>
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-extrabold">
+                      VALID • VA
+                    </span>
+                  </div>
+                  <div className="text-lg font-black font-mono text-white">
+                    {cycleMetrics.totalSec > 0
+                      ? `${Math.round((cycleMetrics.stitchingValidSec / cycleMetrics.totalSec) * 100)}%`
+                      : '0%'}{' '}
+                    <span className="text-xs font-semibold text-emerald-400">
+                      ({formatCycleSeconds(cycleMetrics.stitchingValidSec)})
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    Valid direct value-added garment stitching &amp; alignment
+                  </p>
+                </div>
+
+                <div className="bg-slate-950 border border-amber-400/40 rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-amber-300">Picking the Fabric</span>
+                    <span className="px-2 py-0.5 rounded bg-amber-400/20 text-amber-200 border border-amber-400/40 text-[10px] font-extrabold">
+                      VALID • NVAR
+                    </span>
+                  </div>
+                  <div className="text-lg font-black font-mono text-white">
+                    {cycleMetrics.totalSec > 0
+                      ? `${Math.round((cycleMetrics.pickingValidSec / cycleMetrics.totalSec) * 100)}%`
+                      : '0%'}{' '}
+                    <span className="text-xs font-semibold text-amber-300">
+                      ({formatCycleSeconds(cycleMetrics.pickingValidSec)})
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    Valid supporting fabric pickup, reach &amp; tag check
+                  </p>
+                </div>
+
+                <div className="bg-slate-950 border border-rose-500/40 rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-rose-400">Dropping Garment / Waste</span>
+                    <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold">
+                      NOT NEEDED • NVA
+                    </span>
+                  </div>
+                  <div className="text-lg font-black font-mono text-white">
+                    {cycleMetrics.totalSec > 0
+                      ? `${Math.round((cycleMetrics.notNeededWasteSec / cycleMetrics.totalSec) * 100)}%`
+                      : '0%'}{' '}
+                    <span className="text-xs font-semibold text-rose-400">
+                      ({formatCycleSeconds(cycleMetrics.notNeededWasteSec)})
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    Not needed work: dropped garment, mishandling &amp; delays
+                  </p>
+                </div>
+              </div>
+
+              {cycleMetrics.activityBreakdown.length > 0 && (
+                <div className="space-y-2">
+                  {cycleMetrics.activityBreakdown.map((act) => {
+                    const isNotNeeded = act.workValidity === 'NOT_NEEDED';
+                    const isNvar = act.segregation === 'NVAR';
+                    return (
+                      <div
+                        key={`${act.activityType}-${act.segregation}-${act.workValidity}`}
+                        className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                              isNotNeeded
+                                ? 'bg-rose-600 text-white'
+                                : isNvar
+                                  ? 'bg-amber-400 text-slate-950'
+                                  : 'bg-emerald-500 text-slate-950'
+                            }`}
+                          >
+                            {isNotNeeded ? 'NOT NEEDED' : 'VALID'} • {act.segregation}
+                          </span>
+                          <span className="font-bold text-white truncate">{act.activityType}</span>
+                        </div>
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 font-mono text-[11px]">
+                          <span className="text-slate-400">{act.frames} frames</span>
+                          <span className="font-bold text-slate-100">
+                            {act.pct}% ({formatCycleSeconds(act.durationSec)})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveView('monitor');
+                              jumpToTime(act.firstTimeSec);
+                            }}
+                            className="text-cyan-400 hover:underline font-sans font-bold"
+                          >
+                            Jump →
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
         )}
 
@@ -1922,11 +2565,11 @@ Respond in strict JSON:
             MAIN WORKSPACE: SIDE-BY-SIDE VIDEO PANELS + LIVE MISTAKE CALLOUT PANEL
             (Kept mounted so uploaded videos & playback refs remain intact)
            ===================================================================== */}
-        <div className={activeView === 'monitor' ? 'space-y-4' : 'hidden'}>
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          {/* LEFT 8 COLS: TRAINER VS EMPLOYEE VIDEOS & INTERACTIVE TIMELINE */}
-          <div className="xl:col-span-8 space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className={activeView === 'monitor' ? 'space-y-3 sm:space-y-4' : 'hidden'}>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
+          {/* LEFT 7-8 COLS: TRAINER VS EMPLOYEE VIDEOS & INTERACTIVE TIMELINE */}
+          <div className="lg:col-span-7 xl:col-span-8 space-y-3 sm:space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
               {/* ---------------------------------------------------------------
                   PANEL 1: EXPERT TRAINER (REFERENCE STANDARD)
                  --------------------------------------------------------------- */}
@@ -1976,6 +2619,49 @@ Respond in strict JSON:
                     <div className="text-xs text-slate-500 text-center p-4">
                       Upload Expert Trainer Reference Video (.mp4 / .webm)
                     </div>
+                  )}
+
+                  {/* Trainer Reference Hand Capture Markers */}
+                  {trainerVideoUrl && currentFinding?.handTelemetry && (
+                    <svg
+                      viewBox="0 0 100 100"
+                      preserveAspectRatio="none"
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                    >
+                      <line
+                        x1={currentFinding.handTelemetry.left.trainerXPct}
+                        y1={currentFinding.handTelemetry.left.trainerYPct}
+                        x2={currentFinding.handTelemetry.right.trainerXPct}
+                        y2={currentFinding.handTelemetry.right.trainerYPct}
+                        stroke="rgba(16, 185, 129, 0.45)"
+                        strokeWidth="0.45"
+                        strokeDasharray="1.5 1.2"
+                      />
+                      {[
+                        {
+                          tag: 'T-L',
+                          x: currentFinding.handTelemetry.left.trainerXPct,
+                          y: currentFinding.handTelemetry.left.trainerYPct,
+                        },
+                        {
+                          tag: 'T-R',
+                          x: currentFinding.handTelemetry.right.trainerXPct,
+                          y: currentFinding.handTelemetry.right.trainerYPct,
+                        },
+                      ].map((h) => (
+                        <g key={h.tag}>
+                          <circle
+                            cx={h.x}
+                            cy={h.y}
+                            r="2.4"
+                            fill="rgba(16, 185, 129, 0.18)"
+                            stroke="#10b981"
+                            strokeWidth="0.55"
+                          />
+                          <circle cx={h.x} cy={h.y} r="0.65" fill="#6ee7b7" />
+                        </g>
+                      ))}
+                    </svg>
                   )}
 
                   {/* Bottom Reference Overlay */}
@@ -2052,7 +2738,127 @@ Respond in strict JSON:
                     </div>
                   )}
 
-                  {/* ON-VIDEO MISTAKE BOUNDING BOX & POINTER CALLOUT */}
+                  {/* EXACT HAND-MOVEMENT CAPTURE RETICLES & DRIFT VECTORS (SVG OVERLAY) */}
+                  {employeeVideoUrl && currentFinding?.handTelemetry && (
+                    <svg
+                      viewBox="0 0 100 100"
+                      preserveAspectRatio="none"
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                    >
+                      {/* Bimanual Span Line connecting Employee Left & Right Hand */}
+                      <line
+                        x1={currentFinding.handTelemetry.left.xPct}
+                        y1={currentFinding.handTelemetry.left.yPct}
+                        x2={currentFinding.handTelemetry.right.xPct}
+                        y2={currentFinding.handTelemetry.right.yPct}
+                        stroke="rgba(34, 211, 238, 0.55)"
+                        strokeWidth="0.45"
+                        strokeDasharray="1.5 1.2"
+                      />
+
+                      {[
+                        { key: 'L', data: currentFinding.handTelemetry.left },
+                        { key: 'R', data: currentFinding.handTelemetry.right },
+                      ].map(({ key, data }) => {
+                        const isOff = data.status === 'Off-Path';
+                        const isMinor = data.status === 'Minor Drift';
+                        const strokeColor = isOff
+                          ? '#f43f5e'
+                          : isMinor
+                            ? '#fbbf24'
+                            : '#10b981';
+                        const fillSoft = isOff
+                          ? 'rgba(244, 63, 94, 0.22)'
+                          : isMinor
+                            ? 'rgba(251, 191, 36, 0.22)'
+                            : 'rgba(16, 185, 129, 0.18)';
+                        const showDriftLine = data.driftDist >= 7;
+
+                        return (
+                          <g key={key}>
+                            {showDriftLine && (
+                              <>
+                                <circle
+                                  cx={data.trainerXPct}
+                                  cy={data.trainerYPct}
+                                  r="1.8"
+                                  fill="none"
+                                  stroke="rgba(16, 185, 129, 0.7)"
+                                  strokeWidth="0.45"
+                                  strokeDasharray="1 0.8"
+                                />
+                                <line
+                                  x1={data.trainerXPct}
+                                  y1={data.trainerYPct}
+                                  x2={data.xPct}
+                                  y2={data.yPct}
+                                  stroke={strokeColor}
+                                  strokeWidth="0.6"
+                                  strokeDasharray="1.4 0.9"
+                                />
+                              </>
+                            )}
+                            <circle
+                              cx={data.xPct}
+                              cy={data.yPct}
+                              r="3.2"
+                              fill={fillSoft}
+                              stroke={strokeColor}
+                              strokeWidth="0.65"
+                            />
+                            <line
+                              x1={data.xPct - 4.5}
+                              y1={data.yPct}
+                              x2={data.xPct + 4.5}
+                              y2={data.yPct}
+                              stroke={strokeColor}
+                              strokeWidth="0.4"
+                            />
+                            <line
+                              x1={data.xPct}
+                              y1={data.yPct - 4.5}
+                              x2={data.xPct}
+                              y2={data.yPct + 4.5}
+                              stroke={strokeColor}
+                              strokeWidth="0.4"
+                            />
+                            <circle cx={data.xPct} cy={data.yPct} r="0.8" fill="#ffffff" />
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  )}
+
+                  {/* Compact Left/Right Hand Coordinate Badges on Employee Frame */}
+                  {employeeVideoUrl && currentFinding?.handTelemetry && (
+                    <>
+                      {[
+                        { tag: 'L', data: currentFinding.handTelemetry.left },
+                        { tag: 'R', data: currentFinding.handTelemetry.right },
+                      ].map(({ tag, data }) => {
+                        const badgeColor =
+                          data.status === 'Off-Path'
+                            ? 'bg-rose-600/95 text-white border-rose-300'
+                            : data.status === 'Minor Drift'
+                              ? 'bg-amber-400/95 text-slate-950 border-amber-200'
+                              : 'bg-emerald-500/90 text-slate-950 border-emerald-200';
+                        return (
+                          <div
+                            key={tag}
+                            style={{
+                              left: `${Math.max(2, Math.min(68, data.xPct - 6))}%`,
+                              top: `${Math.max(2, Math.min(72, data.yPct - 11))}%`,
+                            }}
+                            className={`absolute pointer-events-none px-1 sm:px-1.5 py-0.5 rounded border text-[8px] sm:text-[9px] font-mono font-extrabold shadow leading-none whitespace-nowrap ${badgeColor}`}
+                          >
+                            {tag} {data.xPct},{data.yPct} • {data.speedPct}%
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+
+                  {/* PRECISION HOTSPOT CORNER-BRACKET CALLOUT (NO OPAQUE SQUARE) */}
                   {currentFinding?.pointerBox && (
                     <div
                       style={{
@@ -2061,22 +2867,49 @@ Respond in strict JSON:
                         width: `${currentFinding.pointerBox.w}%`,
                         height: `${currentFinding.pointerBox.h}%`,
                       }}
-                      className={`absolute border-2 rounded-md pointer-events-none transition-all duration-200 ${activeColor === 'RED'
-                          ? 'border-rose-500 bg-rose-500/15 shadow-[0_0_18px_rgba(244,63,94,0.65)]'
-                          : activeColor === 'YELLOW'
-                            ? 'border-amber-400 bg-amber-400/15 shadow-[0_0_18px_rgba(251,191,36,0.55)]'
-                            : 'border-slate-300 bg-slate-500/20'
-                        }`}
+                      className="absolute pointer-events-none transition-all duration-200"
                     >
-                      {/* Corner Reticle Markers */}
-                      <span className="absolute -top-1 -left-1 w-2.5 h-2.5 border-t-2 border-l-2 border-white" />
-                      <span className="absolute -top-1 -right-1 w-2.5 h-2.5 border-t-2 border-r-2 border-white" />
-                      <span className="absolute -bottom-1 -left-1 w-2.5 h-2.5 border-b-2 border-l-2 border-white" />
-                      <span className="absolute -bottom-1 -right-1 w-2.5 h-2.5 border-b-2 border-r-2 border-white" />
+                      {/* Lightweight L-Shaped Corner Brackets Only */}
+                      <span
+                        className={`absolute top-0 left-0 w-3.5 h-3.5 border-t-2 border-l-2 ${
+                          activeColor === 'RED'
+                            ? 'border-rose-400'
+                            : activeColor === 'YELLOW'
+                              ? 'border-amber-300'
+                              : 'border-slate-300'
+                        }`}
+                      />
+                      <span
+                        className={`absolute top-0 right-0 w-3.5 h-3.5 border-t-2 border-r-2 ${
+                          activeColor === 'RED'
+                            ? 'border-rose-400'
+                            : activeColor === 'YELLOW'
+                              ? 'border-amber-300'
+                              : 'border-slate-300'
+                        }`}
+                      />
+                      <span
+                        className={`absolute bottom-0 left-0 w-3.5 h-3.5 border-b-2 border-l-2 ${
+                          activeColor === 'RED'
+                            ? 'border-rose-400'
+                            : activeColor === 'YELLOW'
+                              ? 'border-amber-300'
+                              : 'border-slate-300'
+                        }`}
+                      />
+                      <span
+                        className={`absolute bottom-0 right-0 w-3.5 h-3.5 border-b-2 border-r-2 ${
+                          activeColor === 'RED'
+                            ? 'border-rose-400'
+                            : activeColor === 'YELLOW'
+                              ? 'border-amber-300'
+                              : 'border-slate-300'
+                        }`}
+                      />
 
                       {/* Floating Pointer Pill */}
                       <div
-                        className={`absolute max-w-[92%] truncate px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-extrabold shadow-md flex items-center gap-1 ${currentFinding.pointerBox.y < 18 ? 'top-1' : '-top-7'
+                        className={`absolute max-w-[85vw] sm:max-w-[160%] truncate px-1.5 sm:px-2 py-0.5 rounded text-[8px] sm:text-[10px] font-extrabold shadow-md flex items-center gap-1 ${currentFinding.pointerBox.y < 16 ? 'top-1' : '-top-6'
                           } ${currentFinding.pointerBox.x > 55 ? 'right-0' : 'left-0'} ${activeColor === 'RED'
                             ? 'bg-rose-600 text-white'
                             : activeColor === 'YELLOW'
@@ -2161,7 +2994,7 @@ Respond in strict JSON:
                 </div>
 
                 <div
-                  className="relative h-10 sm:h-8 w-full bg-slate-950 rounded-lg overflow-hidden cursor-pointer border border-slate-700 touch-none select-none"
+                  className="relative h-11 sm:h-8 w-full bg-slate-950 rounded-lg overflow-hidden cursor-pointer border border-slate-700 touch-none select-none"
                   onPointerDown={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -2229,9 +3062,9 @@ Respond in strict JSON:
             </div>
           </div>
 
-          {/* RIGHT 4 COLS: LIVE MISTAKE POINT-OUT & COACHING PANEL */}
+          {/* RIGHT 4-5 COLS: LIVE MISTAKE POINT-OUT & COACHING PANEL */}
           <aside
-            className={`relative overflow-hidden xl:col-span-4 bg-slate-900/90 backdrop-blur-sm border-2 rounded-xl p-4 flex flex-col justify-between space-y-4 shadow-lg transition-colors duration-200 ${theme.border}`}
+            className={`relative overflow-hidden lg:col-span-5 xl:col-span-4 bg-slate-900/90 backdrop-blur-sm border-2 rounded-xl p-3 sm:p-4 flex flex-col justify-between space-y-4 shadow-lg transition-colors duration-200 ${theme.border}`}
           >
             <AdityaBirlaLogo className="absolute right-4 bottom-12 w-44 h-44 opacity-[0.05] pointer-events-none" isWatermark={true} />
             <div className="relative z-10 space-y-3.5">
@@ -2259,10 +3092,10 @@ Respond in strict JSON:
                     <ul className="mt-2 space-y-1.5 text-[11px] text-slate-200">
                       {currentFinding.mismatchPoints.map((pt, idx) => {
                         const isMismatchPt =
-                          /mismatch|skipped|offset|uneven|bunched|diverges|asymmetric|fast or jerky|poor|different scene|does not match|visibility issue|impair/i.test(
+                          /mismatch|skipped|offset|uneven|bunched|diverges|asymmetric|fast or jerky|poor|different scene|does not match|visibility issue|impair|not needed|dropping garment|nva waste/i.test(
                             pt
                           );
-                        const isOkPt = /^(ok:|hand movement: balanced|fabric handling: garment spread|body language: upright|video visibility: in good)/i.test(
+                        const isOkPt = /^(ok:|hand movement: two-hand|fabric handling: garment spread|body language: upright|video visibility: in good|work process: .*valid)/i.test(
                           pt
                         );
                         return (
@@ -2275,7 +3108,7 @@ Respond in strict JSON:
                                       : 'bg-slate-700 text-slate-200'
                                   }`}
                             >
-                              {isMismatchPt ? 'MISMATCH' : isOkPt ? 'OK' : 'INFO'}
+                              {isMismatchPt ? 'MISMATCH' : isOkPt ? 'VALID' : 'INFO'}
                             </span>
                             <span>{pt}</span>
                           </li>
@@ -2289,6 +3122,40 @@ Respond in strict JSON:
                   )}
                 </div>
               </div>
+
+              {/* Work Process Validity & Segregation Badge */}
+              {currentFinding?.workActivity && (
+                <div
+                  className={`rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    currentFinding.workActivity.workValidity === 'NOT_NEEDED'
+                      ? 'bg-rose-950/35 border-rose-500/60'
+                      : currentFinding.workActivity.workSegregation === 'NVAR'
+                        ? 'bg-amber-950/25 border-amber-400/50'
+                        : 'bg-emerald-950/25 border-emerald-500/50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">
+                      Work Process Segregation
+                    </div>
+                    <div className="font-extrabold text-white truncate">
+                      {currentFinding.workActivity.activityType}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase shrink-0 ${
+                      currentFinding.workActivity.workValidity === 'NOT_NEEDED'
+                        ? 'bg-rose-600 text-white'
+                        : currentFinding.workActivity.workSegregation === 'NVAR'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-emerald-500 text-slate-950'
+                    }`}
+                  >
+                    {currentFinding.workActivity.workValidity === 'NOT_NEEDED' ? 'NOT NEEDED' : 'VALID'} •{' '}
+                    {currentFinding.workActivity.workSegregation}
+                  </span>
+                </div>
+              )}
 
               {/* Explicit Identified Mismatch Data Card */}
               {currentFinding?.identifiedMismatches && currentFinding.identifiedMismatches.length > 0 && (
@@ -2316,6 +3183,67 @@ Respond in strict JSON:
                         <p className="text-slate-300 mt-0.5 leading-snug">{mm.detail}</p>
                       </div>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Exact Hand-Movement Capture Telemetry Card */}
+              {currentFinding?.handTelemetry && (
+                <div className="bg-slate-950 border border-cyan-500/40 rounded-lg p-2.5 space-y-2">
+                  <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-cyan-300">
+                    <span className="flex items-center gap-1">
+                      <Hand className="w-3 h-3" /> Exact Hand Movement Capture
+                    </span>
+                    <span className="font-mono text-slate-300">
+                      Symmetry {currentFinding.handTelemetry.symmetryPct}%
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2 text-[11px]">
+                    {[
+                      { label: 'Left Hand', data: currentFinding.handTelemetry.left },
+                      { label: 'Right Hand', data: currentFinding.handTelemetry.right },
+                    ].map(({ label, data }) => {
+                      const statusBadge =
+                        data.status === 'Off-Path'
+                          ? 'bg-rose-600 text-white'
+                          : data.status === 'Minor Drift'
+                            ? 'bg-amber-400 text-slate-950'
+                            : data.status === 'Idle'
+                              ? 'bg-slate-700 text-slate-200'
+                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+                      return (
+                        <div
+                          key={label}
+                          className="bg-slate-900 border border-slate-800 rounded-md p-2 space-y-1 min-w-0"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-bold text-white">{label}</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${statusBadge}`}>
+                              {data.status}
+                            </span>
+                          </div>
+                          <div className="font-mono text-[10px] text-slate-300 space-y-0.5 break-words">
+                            <div>
+                              Pos: ({data.xPct}%, {data.yPct}%) • Ref: ({data.trainerXPct}%, {data.trainerYPct}%)
+                            </div>
+                            <div>
+                              Drift: {data.driftX >= 0 ? '+' : ''}{data.driftX}%X, {data.driftY >= 0 ? '+' : ''}{data.driftY}%Y
+                            </div>
+                            <div>Motion Speed: {data.speedPct}%</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] bg-slate-900/80 border border-slate-800 rounded px-2 py-1 text-slate-300">
+                    <span>
+                      Pace: <strong className="text-white">{currentFinding.handTelemetry.paceLabel}</strong>
+                    </span>
+                    <span>
+                      Focus: <strong className="text-cyan-300">{currentFinding.handTelemetry.dominantDriftSide}</strong>
+                    </span>
                   </div>
                 </div>
               )}
@@ -2416,30 +3344,30 @@ Respond in strict JSON:
             FINAL MISTAKE SUMMARY & ASSESSMENT REPORT
            ===================================================================== */}
         {showFinalReport && (
-          <section className="bg-slate-900 border border-slate-700 rounded-xl p-5 space-y-4 shadow-2xl">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-              <div>
-                <h2 className="text-base font-extrabold text-white flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-cyan-400" />
-                  NVA-Monitoring system — AUDIT SUMMARY
+          <section className="bg-slate-900 border border-slate-700 rounded-xl p-3.5 sm:p-5 space-y-4 shadow-2xl">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-800 pb-3">
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span className="truncate">NVA-Monitoring system — AUDIT SUMMARY</span>
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
                   Click any row below to jump both videos straight to the mistake frame
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
                 <button
                   type="button"
                   onClick={handleExportPdf}
                   disabled={isExportingPdf}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold transition"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold transition"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  {isExportingPdf ? 'Generating PDF...' : 'Export PDF'}
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  {isExportingPdf ? 'Generating...' : 'Export PDF'}
                 </button>
                 <button
                   onClick={() => setShowFinalReport(false)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+                  className="px-3 py-2 sm:py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 text-center"
                 >
                   Close Summary
                 </button>
@@ -2477,6 +3405,11 @@ Respond in strict JSON:
                         {item.mismatchCategory || item.mistakeHeadline}
                       </div>
                       <p className="text-xs text-slate-200 leading-snug">{item.exactObservation}</p>
+                      {item.handTelemetry?.captureSummary && (
+                        <p className="text-[10px] font-mono text-cyan-300 bg-slate-900/90 border border-slate-800 rounded px-2 py-1 leading-snug break-words">
+                          {item.handTelemetry.captureSummary}
+                        </p>
+                      )}
                       <p className="text-[11px] text-emerald-300 leading-snug">
                         Standard: {item.expectedAction}
                       </p>
