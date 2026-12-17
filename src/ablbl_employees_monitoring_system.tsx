@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import logoImg from './assets/logo.png';
+import { downloadMonitoringPdfReport } from './pdfReportExporter';
 import {
   Play,
   Pause,
@@ -22,7 +23,7 @@ import {
   BarChart3,
   Clock,
   Layers,
-  Printer,
+  Download,
   KeyRound,
   X,
 } from 'lucide-react';
@@ -720,6 +721,9 @@ export default function App() {
   const [activeView, setActiveView] = useState('monitor');
   const [trainerVideoUrl, setTrainerVideoUrl] = useState('');
   const [employeeVideoUrl, setEmployeeVideoUrl] = useState('');
+  const [trainerFileName, setTrainerFileName] = useState('');
+  const [employeeFileName, setEmployeeFileName] = useState('');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   // Playback State
   const [isPlaying, setIsPlaying] = useState(false);
@@ -1060,6 +1064,7 @@ Respond in strict JSON:
     prevEmpLumaRef.current = null;
     lastCycleSampleTimeRef.current = null;
     setTrainerVideoUrl(url);
+    setTrainerFileName(file.name);
     setIsPlaying(false);
     setTrainerTime(0);
     setTimelineSegments([]);
@@ -1095,6 +1100,7 @@ Respond in strict JSON:
     prevEmpLumaRef.current = null;
     lastCycleSampleTimeRef.current = null;
     setEmployeeVideoUrl(url);
+    setEmployeeFileName(file.name);
     setIsPlaying(false);
     setEmpTime(0);
     setTimelineSegments([]);
@@ -1300,30 +1306,6 @@ Respond in strict JSON:
   const activeColor = currentFinding?.color || 'GREY';
   const theme = STATUS_THEMES[activeColor];
 
-  const handleExportPdf = useCallback(() => {
-    if (isPlaying) {
-      if (trainerVideoRef.current) trainerVideoRef.current.pause();
-      if (employeeVideoRef.current) employeeVideoRef.current.pause();
-      lastCycleSampleTimeRef.current = null;
-      setIsPlaying(false);
-    }
-
-    const previousTitle = document.title;
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    document.title = `NVA-Monitoring-Report-${dateStamp}`;
-
-    const restoreTitle = () => {
-      document.title = previousTitle;
-      window.removeEventListener('afterprint', restoreTitle);
-    };
-    window.addEventListener('afterprint', restoreTitle);
-
-    window.setTimeout(() => {
-      window.print();
-      window.setTimeout(restoreTitle, 1000);
-    }, 80);
-  }, [isPlaying]);
-
   const generatedTimestamp = useMemo(
     () =>
       new Date().toLocaleString(undefined, {
@@ -1336,6 +1318,61 @@ Respond in strict JSON:
     // Recompute when report metrics update so the PDF header timestamp is fresh
     [cycleMetrics.totalFrames, mistakeHistory.length, activeView]
   );
+
+  const handleExportPdf = useCallback(async () => {
+    if (isExportingPdf) return;
+    if (isPlaying) {
+      if (trainerVideoRef.current) trainerVideoRef.current.pause();
+      if (employeeVideoRef.current) employeeVideoRef.current.pause();
+      lastCycleSampleTimeRef.current = null;
+      setIsPlaying(false);
+    }
+
+    setIsExportingPdf(true);
+    try {
+      await downloadMonitoringPdfReport({
+        logoSrc: logoImg,
+        generatedAt: new Date().toLocaleString(undefined, {
+          year: 'numeric',
+          month: 'short',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        trainerFileName,
+        employeeFileName,
+        trainerTime,
+        empTime,
+        empDuration,
+        playbackRate,
+        latencyMs,
+        analysisMode: geminiApiKey.trim()
+          ? 'Local Multi-Zone CV + Gemini 2.5 Flash Vision'
+          : 'Local Multi-Zone CV (Offline)',
+        currentFinding,
+        cycleMetrics,
+        timelineSegments,
+        mistakeHistory,
+      });
+    } finally {
+      setIsExportingPdf(false);
+    }
+  }, [
+    isExportingPdf,
+    isPlaying,
+    trainerFileName,
+    employeeFileName,
+    trainerTime,
+    empTime,
+    empDuration,
+    playbackRate,
+    latencyMs,
+    geminiApiKey,
+    currentFinding,
+    cycleMetrics,
+    timelineSegments,
+    mistakeHistory,
+  ]);
 
   return (
     <>
@@ -1446,11 +1483,12 @@ Respond in strict JSON:
             <button
               type="button"
               onClick={handleExportPdf}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 border border-emerald-400 transition shadow"
-              title="Export aligned A4 PDF report"
+              disabled={isExportingPdf}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 border border-emerald-400 transition shadow"
+              title="Download aligned A4 PDF report"
             >
-              <Printer className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Export PDF</span>
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{isExportingPdf ? 'Generating PDF...' : 'Export PDF'}</span>
             </button>
           </div>
         </header>
@@ -1637,10 +1675,11 @@ Respond in strict JSON:
                   <button
                     type="button"
                     onClick={handleExportPdf}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold transition shadow"
+                    disabled={isExportingPdf}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold transition shadow"
                   >
-                    <Printer className="w-3.5 h-3.5" />
-                    Export PDF
+                    <Download className="w-3.5 h-3.5" />
+                    {isExportingPdf ? 'Generating PDF...' : 'Export PDF'}
                   </button>
                   <button
                     type="button"
@@ -2392,10 +2431,11 @@ Respond in strict JSON:
                 <button
                   type="button"
                   onClick={handleExportPdf}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold transition"
+                  disabled={isExportingPdf}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold transition"
                 >
-                  <Printer className="w-3.5 h-3.5" />
-                  Export PDF
+                  <Download className="w-3.5 h-3.5" />
+                  {isExportingPdf ? 'Generating PDF...' : 'Export PDF'}
                 </button>
                 <button
                   onClick={() => setShowFinalReport(false)}
