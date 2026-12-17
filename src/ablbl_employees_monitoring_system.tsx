@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import logoImg from './assets/logo.png';
 import {
   Play,
@@ -18,6 +18,10 @@ import {
   Video,
   Sliders,
   ArrowRight,
+  ArrowLeft,
+  BarChart3,
+  Clock,
+  Layers,
   KeyRound,
   X,
 } from 'lucide-react';
@@ -238,8 +242,8 @@ function evaluateUploadedVideoFrames(
       emp.mean < 24 || emp.darkRatio > 0.72
         ? 'Insufficient workstation lighting (dark camera feed)'
         : emp.mean > 232 || emp.brightRatio > 0.48
-        ? 'Excessive glare or overexposed video feed'
-        : 'Camera obstructed or frozen low-contrast frame';
+          ? 'Excessive glare or overexposed video feed'
+          : 'Camera obstructed or frozen low-contrast frame';
     return {
       nextEmpLuma: emp.luma,
       finding: {
@@ -431,8 +435,8 @@ function evaluateUploadedVideoFrames(
         handAsymmetry > 0.14
           ? `Hand Movement: Asymmetric/single-hand handling (${leftHandScore > rightHandScore ? 'left' : 'right'} hand off SOP path).`
           : isRushedHands
-          ? 'Hand Movement: Fast or jerky hand pace detected compared to Trainer rhythm.'
-          : 'Hand Movement: Hand placement and reach diverge from Trainer grip standard.',
+            ? 'Hand Movement: Fast or jerky hand pace detected compared to Trainer rhythm.'
+            : 'Hand Movement: Hand placement and reach diverge from Trainer grip standard.',
       ok: 'Hand Movement: Balanced two-hand coordination matches Trainer.',
     },
     {
@@ -506,13 +510,13 @@ function evaluateUploadedVideoFrames(
         mismatchCategory: isBlurry ? 'Video Visibility' : 'None (Matched)',
         identifiedMismatches: isBlurry
           ? [
-              {
-                category: 'Video Visibility',
-                area: 'Camera Feed',
-                detail: 'Camera focus is slightly soft; lighting otherwise clear.',
-                severity: 'YELLOW',
-              },
-            ]
+            {
+              category: 'Video Visibility',
+              area: 'Camera Feed',
+              detail: 'Camera focus is slightly soft; lighting otherwise clear.',
+              severity: 'YELLOW',
+            },
+          ]
           : [],
         exactObservation: isBlurry
           ? 'Posture and handling match, though camera focus is slightly soft.'
@@ -643,9 +647,8 @@ function ThreeSquareIndicator({ activeColor, isReference = false }) {
           <span
             key={sq.color}
             title={isReference ? 'Reference Standard Active' : sq.label}
-            className={`w-4 h-4 rounded-sm transition-all duration-200 ${
-              isLit ? sq.activeClass : sq.idleClass
-            }`}
+            className={`w-4 h-4 rounded-sm transition-all duration-200 ${isLit ? sq.activeClass : sq.idleClass
+              }`}
           />
         );
       })}
@@ -657,6 +660,44 @@ function ThreeSquareIndicator({ activeColor, isReference = false }) {
       )}
     </div>
   );
+}
+
+// ============================================================================
+// 4B. CYCLE TIME SEGREGATION HELPERS (VA / NVAR / NVA)
+// ============================================================================
+
+function classifyCycleCategory(finding) {
+  if (!finding) return 'NVA';
+  if (finding.color === 'GREEN') return 'VA';
+  if (finding.color === 'YELLOW') return 'NVAR';
+  return 'NVA';
+}
+
+function formatCycleSeconds(sec) {
+  if (!sec || sec < 0.05) return '0s';
+  const rounded = Number(sec.toFixed(1));
+  return Number.isInteger(rounded) ? `${Math.round(rounded)}s` : `${rounded.toFixed(1)}s`;
+}
+
+function computeRoundedPercentages(values) {
+  const total = values.reduce((acc, v) => acc + v, 0);
+  if (total <= 0) return values.map(() => 0);
+
+  const exact = values.map((v) => (v / total) * 100);
+  const floors = exact.map((p) => Math.floor(p));
+  let remainder = 100 - floors.reduce((acc, f) => acc + f, 0);
+
+  const ranked = exact
+    .map((p, idx) => ({ idx, frac: p - floors[idx], val: values[idx] }))
+    .filter((item) => item.val > 0)
+    .sort((a, b) => b.frac - a.frac);
+
+  for (let i = 0; i < ranked.length && remainder > 0; i++) {
+    floors[ranked[i].idx] += 1;
+    remainder -= 1;
+  }
+
+  return floors;
 }
 
 // ============================================================================
@@ -672,8 +713,10 @@ export default function App() {
   const cvEmployeeCanvasRef = useRef(null);
   const prevEmpLumaRef = useRef(null);
   const lastGeminiCallRef = useRef(0);
+  const lastCycleSampleTimeRef = useRef(null);
   const inFlightRef = useRef(false);
 
+  const [activeView, setActiveView] = useState('monitor');
   const [trainerVideoUrl, setTrainerVideoUrl] = useState('');
   const [employeeVideoUrl, setEmployeeVideoUrl] = useState('');
 
@@ -706,6 +749,7 @@ export default function App() {
   });
   const [timelineSegments, setTimelineSegments] = useState([]);
   const [mistakeHistory, setMistakeHistory] = useState([]);
+  const [cycleSamples, setCycleSamples] = useState([]);
   const [latencyMs, setLatencyMs] = useState(0);
   const [showFinalReport, setShowFinalReport] = useState(false);
   const [geminiApiKey, setGeminiApiKey] = useState(() => {
@@ -726,11 +770,29 @@ export default function App() {
     };
   }, []);
 
-  // Record segment & unique mistakes into history as playback progresses
-  const recordEvaluation = useCallback((finding, durationSec) => {
-    setCurrentFinding(finding);
-    const safeDur = Math.max(durationSec || 24, 0.5);
-    const t = Math.max(0, Math.min(safeDur, finding.employeeTime));
+  // Record segment, cycle time classification & unique mistakes into history as playback progresses
+  const recordEvaluation = useCallback(
+    (finding, durationSec, shouldRecordCycle = false, stepDeltaSec = 0) => {
+      setCurrentFinding(finding);
+      const safeDur = Math.max(durationSec || 24, 0.5);
+      const t = Math.max(0, Math.min(safeDur, finding.employeeTime));
+
+      if (shouldRecordCycle && stepDeltaSec > 0) {
+        const category = classifyCycleCategory(finding);
+        setCycleSamples((prev) => [
+          ...prev,
+          {
+            id: `cyc-${Date.now()}-${prev.length}`,
+            timeSec: t,
+            durationSec: stepDeltaSec,
+            stepNumber: finding.stepNumber || 1,
+            stepName: finding.stepName || 'Process Step',
+            category,
+            color: finding.color,
+            headline: finding.mistakeHeadline,
+          },
+        ]);
+      }
 
     // Update interactive color timeline without wiping prior segments when seeking
     setTimelineSegments((prev) => {
@@ -824,6 +886,17 @@ export default function App() {
 
         const sampledSec = empVid.currentTime;
         const durationSec = empVid.duration || empDuration || 24;
+        const shouldRecordCycle = !allowPaused;
+        let stepDeltaSec = 0;
+        if (shouldRecordCycle) {
+          const prevSample = lastCycleSampleTimeRef.current;
+          if (prevSample === null || sampledSec <= prevSample) {
+            stepDeltaSec = Math.min(0.45 * playbackRate, Math.max(0.15, durationSec - sampledSec || 0.45));
+          } else {
+            stepDeltaSec = Math.min(1.0, Math.max(0.15, sampledSec - prevSample));
+          }
+          lastCycleSampleTimeRef.current = sampledSec;
+        }
         const { finding: localFinding, nextEmpLuma } = evaluateUploadedVideoFrames(
           cvTrainerCanvasRef.current,
           cvEmployeeCanvasRef.current,
@@ -936,12 +1009,12 @@ Respond in strict JSON:
                   actualAction: parsed.actualAction || localFinding.actualAction,
                   pointerBox: isIssue
                     ? {
-                        x: Math.max(2, Math.min(85, parsed.boxX ?? 28)),
-                        y: Math.max(4, Math.min(80, parsed.boxY ?? 26)),
-                        w: Math.max(12, Math.min(80, parsed.boxW ?? 34)),
-                        h: Math.max(12, Math.min(75, parsed.boxH ?? 40)),
-                        label: parsed.boxLabel || 'DATA MISMATCH',
-                      }
+                      x: Math.max(2, Math.min(85, parsed.boxX ?? 28)),
+                      y: Math.max(4, Math.min(80, parsed.boxY ?? 26)),
+                      w: Math.max(12, Math.min(80, parsed.boxW ?? 34)),
+                      h: Math.max(12, Math.min(75, parsed.boxH ?? 40)),
+                      label: parsed.boxLabel || 'DATA MISMATCH',
+                    }
                     : null,
                   workingConditions: {
                     lighting: parsed.lighting || localFinding.workingConditions.lighting,
@@ -950,7 +1023,7 @@ Respond in strict JSON:
                   },
                 };
                 setLatencyMs(Math.max(1, Math.round(performance.now() - t0)));
-                recordEvaluation(aiFinding, durationSec);
+                recordEvaluation(aiFinding, durationSec, shouldRecordCycle, stepDeltaSec);
                 return;
               }
             }
@@ -960,14 +1033,14 @@ Respond in strict JSON:
         }
 
         setLatencyMs(Math.max(1, Math.round(performance.now() - t0)));
-        recordEvaluation(localFinding, durationSec);
+        recordEvaluation(localFinding, durationSec, shouldRecordCycle, stepDeltaSec);
       } catch {
         // Ignore transient decode errors during seek/load
       } finally {
         inFlightRef.current = false;
       }
     },
-    [empDuration, geminiApiKey, recordEvaluation]
+    [empDuration, geminiApiKey, playbackRate, recordEvaluation]
   );
 
   // Polling loop when custom uploaded videos are playing
@@ -984,11 +1057,13 @@ Respond in strict JSON:
     const url = URL.createObjectURL(file);
     trainerUrlRef.current = url;
     prevEmpLumaRef.current = null;
+    lastCycleSampleTimeRef.current = null;
     setTrainerVideoUrl(url);
     setIsPlaying(false);
     setTrainerTime(0);
     setTimelineSegments([]);
     setMistakeHistory([]);
+    setCycleSamples([]);
     setShowFinalReport(false);
     if (employeeVideoRef.current) {
       employeeVideoRef.current.pause();
@@ -1017,11 +1092,13 @@ Respond in strict JSON:
     const url = URL.createObjectURL(file);
     employeeUrlRef.current = url;
     prevEmpLumaRef.current = null;
+    lastCycleSampleTimeRef.current = null;
     setEmployeeVideoUrl(url);
     setIsPlaying(false);
     setEmpTime(0);
     setTimelineSegments([]);
     setMistakeHistory([]);
+    setCycleSamples([]);
     setShowFinalReport(false);
     if (trainerVideoRef.current) {
       trainerVideoRef.current.pause();
@@ -1057,8 +1134,8 @@ Respond in strict JSON:
         mistakeHeadline: !trainerVideoUrl && !employeeVideoUrl
           ? 'Upload Trainer & Employee Videos First'
           : !trainerVideoUrl
-          ? 'Upload Expert Trainer Video to Compare'
-          : 'Upload Employee Video to Compare',
+            ? 'Upload Expert Trainer Video to Compare'
+            : 'Upload Employee Video to Compare',
         exactObservation: 'Both Trainer and Employee videos are required to run live comparison.',
         mismatchPoints: [
           trainerVideoUrl ? 'OK: Trainer reference video loaded' : 'Missing: Expert Trainer video',
@@ -1076,6 +1153,7 @@ Respond in strict JSON:
       if (empVid.ended) {
         empVid.currentTime = 0;
         trVid.currentTime = 0;
+        lastCycleSampleTimeRef.current = null;
       }
       try {
         await Promise.all([trVid.play(), empVid.play()]);
@@ -1089,6 +1167,7 @@ Respond in strict JSON:
     } else {
       trVid.pause();
       empVid.pause();
+      lastCycleSampleTimeRef.current = null;
       setIsPlaying(false);
     }
   };
@@ -1103,6 +1182,7 @@ Respond in strict JSON:
     const dur = empDuration || 24;
     const clamped = Math.max(0, Math.min(dur, targetSec));
     setEmpTime(clamped);
+    lastCycleSampleTimeRef.current = null;
 
     if (employeeVideoRef.current) {
       employeeVideoRef.current.currentTime = clamped;
@@ -1122,6 +1202,7 @@ Respond in strict JSON:
   const resetSession = () => {
     setTimelineSegments([]);
     setMistakeHistory([]);
+    setCycleSamples([]);
     setShowFinalReport(false);
 
     if (employeeVideoRef.current) {
@@ -1133,11 +1214,87 @@ Respond in strict JSON:
       trainerVideoRef.current.currentTime = 0;
     }
     prevEmpLumaRef.current = null;
+    lastCycleSampleTimeRef.current = null;
     setEmpTime(0);
     setTrainerTime(0);
     setIsPlaying(false);
     window.setTimeout(() => analyzeUploadedFrames(true), 120);
   };
+
+  const cycleMetrics = useMemo(() => {
+    let vaSec = 0;
+    let nvarSec = 0;
+    let nvaSec = 0;
+    const stepMap = new Map();
+
+    for (const sample of cycleSamples) {
+      if (sample.category === 'VA') vaSec += sample.durationSec;
+      else if (sample.category === 'NVAR') nvarSec += sample.durationSec;
+      else nvaSec += sample.durationSec;
+
+      const existing = stepMap.get(sample.stepNumber) || {
+        stepNumber: sample.stepNumber,
+        stepName: sample.stepName,
+        vaSec: 0,
+        nvarSec: 0,
+        nvaSec: 0,
+        totalSec: 0,
+        frames: 0,
+        firstTimeSec: sample.timeSec,
+      };
+      if (sample.category === 'VA') existing.vaSec += sample.durationSec;
+      else if (sample.category === 'NVAR') existing.nvarSec += sample.durationSec;
+      else existing.nvaSec += sample.durationSec;
+      existing.totalSec += sample.durationSec;
+      existing.frames += 1;
+      existing.firstTimeSec = Math.min(existing.firstTimeSec, sample.timeSec);
+      stepMap.set(sample.stepNumber, existing);
+    }
+
+    const totalSec = vaSec + nvarSec + nvaSec;
+    const totalFrames = cycleSamples.length;
+    const [vaPct, nvarPct, nvaPct] = computeRoundedPercentages([vaSec, nvarSec, nvaSec]);
+    const trainerMatchScore =
+      totalFrames === 0 || totalSec <= 0
+        ? 100
+        : Math.round(((vaSec + nvarSec * 0.5) / totalSec) * 100);
+
+    const indexedSteps = Array.from(stepMap.values())
+      .sort((a, b) => a.stepNumber - b.stepNumber)
+      .map((st) => {
+        const [sVaPct, sNvarPct, sNvaPct] = computeRoundedPercentages([
+          st.vaSec,
+          st.nvarSec,
+          st.nvaSec,
+        ]);
+        const sop = PROCESS_STEPS.find((p) => p.stepNumber === st.stepNumber);
+        let dominant = 'VA';
+        if (st.nvaSec >= st.vaSec && st.nvaSec >= st.nvarSec && st.nvaSec > 0) dominant = 'NVA';
+        else if (st.nvarSec >= st.vaSec && st.nvarSec > 0) dominant = 'NVAR';
+        return {
+          ...st,
+          vaPct: sVaPct,
+          nvarPct: sNvarPct,
+          nvaPct: sNvaPct,
+          dominant,
+          expectedAction: sop?.expectedAction || '',
+          toolsRequired: sop?.toolsRequired || '',
+        };
+      });
+
+    return {
+      vaSec,
+      nvarSec,
+      nvaSec,
+      totalSec,
+      totalFrames,
+      vaPct,
+      nvarPct,
+      nvaPct,
+      trainerMatchScore,
+      indexedSteps,
+    };
+  }, [cycleSamples]);
 
   const activeColor = currentFinding?.color || 'GREY';
   const theme = STATUS_THEMES[activeColor];
@@ -1171,14 +1328,53 @@ Respond in strict JSON:
             </div>
           </div>
 
-          {/* Action Buttons */}
-          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2 text-xs">
+          {/* Action Buttons & Dashboard View Switcher */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {/* Primary View Tabs */}
+            <div className="inline-flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setActiveView('monitor')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition ${
+                  activeView === 'monitor'
+                    ? 'bg-cyan-500 text-slate-950 shadow'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                }`}
+              >
+                <Video className="w-3.5 h-3.5 shrink-0" />
+                <span>Live Video Monitor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('dashboard')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition ${
+                  activeView === 'dashboard'
+                    ? 'bg-cyan-500 text-slate-950 shadow'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                <span>VA / NVAR / NVA</span>
+                {cycleMetrics.totalFrames > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                      activeView === 'dashboard'
+                        ? 'bg-slate-950/20 text-slate-950'
+                        : 'bg-cyan-500/20 text-cyan-300'
+                    }`}
+                  >
+                    {cycleMetrics.totalFrames}
+                  </span>
+                )}
+              </button>
+            </div>
+
             <button
               onClick={resetSession}
-              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2.5 sm:py-2 rounded-lg font-bold border bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400 transition"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold border bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400 transition"
             >
               <Video className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Upload Videos</span>
+              <span className="truncate">Reset / New</span>
             </button>
 
             <button
@@ -1186,7 +1382,7 @@ Respond in strict JSON:
                 setKeyDraft(geminiApiKey);
                 setShowKeyModal(true);
               }}
-              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg font-bold border transition ${
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold border transition ${
                 geminiApiKey.trim()
                   ? 'bg-cyan-600/20 text-cyan-300 border-cyan-500/60 hover:bg-cyan-600/30'
                   : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
@@ -1198,8 +1394,11 @@ Respond in strict JSON:
             </button>
 
             <button
-              onClick={() => setShowFinalReport((v) => !v)}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition"
+              onClick={() => {
+                setActiveView('monitor');
+                setShowFinalReport((v) => !v);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition"
             >
               <FileText className="w-3.5 h-3.5 shrink-0 text-amber-400" />
               <span className="truncate">Summary ({mistakeHistory.length})</span>
@@ -1211,38 +1410,422 @@ Respond in strict JSON:
             WORKING CONDITIONS BAR
            ===================================================================== */}
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-2.5 sm:p-3 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-            <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
-              <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
-                <Sun className="w-3 h-3 text-amber-400" /> VISIBILITY &amp; LIGHT
-              </div>
-              <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
-                {currentFinding?.workingConditions?.lighting || 'Good Working Condition'}
-              </div>
+          <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
+            <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
+              <Sun className="w-3 h-3 text-amber-400" /> VISIBILITY &amp; LIGHT
             </div>
+            <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
+              {currentFinding?.workingConditions?.lighting || 'Good Working Condition'}
+            </div>
+          </div>
 
-            <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
-              <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
-                <Hand className="w-3 h-3 text-cyan-400" /> ERGONOMICS
-              </div>
-              <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
-                {currentFinding?.workingConditions?.ergonomics || 'Balanced'}
-              </div>
+          <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
+            <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
+              <Hand className="w-3 h-3 text-cyan-400" /> ERGONOMICS
             </div>
+            <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
+              {currentFinding?.workingConditions?.ergonomics || 'Balanced'}
+            </div>
+          </div>
 
-            <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
-              <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
-                <ShieldCheck className="w-3 h-3 text-emerald-400" /> SAFETY / QC
-              </div>
-              <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
-                {currentFinding?.workingConditions?.safety || 'Verified'}
-              </div>
+          <div className="bg-slate-950 border border-slate-800/80 rounded-lg px-2.5 py-2 sm:py-1.5 flex items-center justify-between sm:block gap-2">
+            <div className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
+              <ShieldCheck className="w-3 h-3 text-emerald-400" /> SAFETY / QC
             </div>
+            <div className="font-semibold text-slate-100 truncate sm:mt-0.5 text-right sm:text-left">
+              {currentFinding?.workingConditions?.safety || 'Verified'}
+            </div>
+          </div>
         </div>
 
         {/* =====================================================================
-            MAIN WORKSPACE: SIDE-BY-SIDE VIDEO PANELS + LIVE MISTAKE CALLOUT PANEL
+            DASHBOARD VIEW 2: VA / NVAR / NVA CYCLE TIME SEGREGATION
            ===================================================================== */}
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        {activeView === 'dashboard' && (
+          <div className="space-y-4">
+            {/* 4-Card KPI Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              {/* Card 1: Value-Added Time (VA) */}
+              <div className="bg-slate-900/95 border border-emerald-500/40 rounded-xl p-4 flex flex-col justify-between gap-3 shadow-lg">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-400">
+                    Value-Added Time (VA)
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-[11px] font-bold">
+                    {formatCycleSeconds(cycleMetrics.vaSec)}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-2.5">
+                  <span className="text-3xl sm:text-4xl font-black text-white font-mono tabular-nums">
+                    {cycleMetrics.vaPct}%
+                  </span>
+                  <span className="text-xs font-semibold text-emerald-400">
+                    ({formatCycleSeconds(cycleMetrics.vaSec)})
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-1.5 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                    <div
+                      className="h-full bg-emerald-500 transition-all duration-300"
+                      style={{ width: `${cycleMetrics.vaPct}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    Exact match with Trainer standard
+                  </p>
+                </div>
+              </div>
+
+              {/* Card 2: Necessary NVA (NVAR) */}
+              <div className="bg-slate-900/95 border border-amber-400/40 rounded-xl p-4 flex flex-col justify-between gap-3 shadow-lg">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                    Necessary NVA (NVAR)
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/40 text-amber-300 font-mono text-[11px] font-bold">
+                    {formatCycleSeconds(cycleMetrics.nvarSec)}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-2.5">
+                  <span className="text-3xl sm:text-4xl font-black text-white font-mono tabular-nums">
+                    {cycleMetrics.nvarPct}%
+                  </span>
+                  <span className="text-xs font-semibold text-amber-300">
+                    ({formatCycleSeconds(cycleMetrics.nvarSec)})
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-1.5 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                    <div
+                      className="h-full bg-amber-400 transition-all duration-300"
+                      style={{ width: `${cycleMetrics.nvarPct}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    Handling, reach &amp; setup adjustments
+                  </p>
+                </div>
+              </div>
+
+              {/* Card 3: Non-Value-Added Waste (NVA) */}
+              <div className="bg-slate-900/95 border border-rose-500/40 rounded-xl p-4 flex flex-col justify-between gap-3 shadow-lg">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-rose-400">
+                    Non-Value-Added Waste (NVA)
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-300 font-mono text-[11px] font-bold">
+                    {formatCycleSeconds(cycleMetrics.nvaSec)}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-2.5">
+                  <span className="text-3xl sm:text-4xl font-black text-white font-mono tabular-nums">
+                    {cycleMetrics.nvaPct}%
+                  </span>
+                  <span className="text-xs font-semibold text-rose-400">
+                    ({formatCycleSeconds(cycleMetrics.nvaSec)})
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-1.5 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                    <div
+                      className="h-full bg-rose-600 transition-all duration-300"
+                      style={{ width: `${cycleMetrics.nvaPct}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    Mistakes, fabric creasing &amp; deviations from Trainer
+                  </p>
+                </div>
+              </div>
+
+              {/* Card 4: Trainer Match Score */}
+              <div className="bg-slate-900/95 border border-cyan-500/40 rounded-xl p-4 flex flex-col justify-between gap-3 shadow-lg">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+                    Trainer Match Score
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 font-mono text-[11px] font-bold inline-flex items-center gap-1">
+                    <Clock className="w-3 h-3" />
+                    {isPlaying ? 'LIVE' : 'CYCLE'}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-2.5">
+                  <span className="text-3xl sm:text-4xl font-black text-white font-mono tabular-nums">
+                    {cycleMetrics.trainerMatchScore}%
+                  </span>
+                  <span className="text-xs font-semibold text-cyan-300">
+                    {cycleMetrics.totalFrames === 0 ? 'Baseline' : 'Compliance'}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-1.5 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                    <div
+                      className="h-full bg-cyan-400 transition-all duration-300"
+                      style={{ width: `${cycleMetrics.trainerMatchScore}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-300 font-mono leading-snug">
+                    Total Analysed Cycle: {formatCycleSeconds(cycleMetrics.totalSec)} (
+                    {cycleMetrics.totalFrames} frames)
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* CYCLE TIME SEGREGATION (VA vs. NVAR vs. NVA WASTE) */}
+            <section className="bg-slate-900/95 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 shadow-lg">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-800 pb-3.5">
+                <div>
+                  <h2 className="text-sm sm:text-base font-extrabold tracking-wide text-white uppercase flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-cyan-400 shrink-0" />
+                    CYCLE TIME SEGREGATION (VA vs. NVAR vs. NVA WASTE)
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Proportional breakdown of operator time during video inspection
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('monitor')}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold transition shrink-0 shadow"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back to Live Video Monitor
+                </button>
+              </div>
+
+              {cycleMetrics.totalFrames === 0 ? (
+                <div className="bg-slate-950 border border-dashed border-slate-700 rounded-xl p-5 text-center space-y-2.5">
+                  <p className="text-xs sm:text-sm font-semibold text-slate-200">
+                    Start video playback in Live Video Monitor to populate VA / NVAR / NVA segregation
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('monitor')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-xs font-bold border border-slate-700 transition"
+                  >
+                    <Video className="w-3.5 h-3.5" />
+                    Open Live Video Monitor
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                    <span>0%</span>
+                    <span className="text-slate-200 font-semibold">
+                      Analysed Distribution ({formatCycleSeconds(cycleMetrics.totalSec)})
+                    </span>
+                    <span>100%</span>
+                  </div>
+                  <div className="h-9 w-full bg-slate-950 rounded-xl border border-slate-800 overflow-hidden flex">
+                    {cycleMetrics.vaPct > 0 && (
+                      <div
+                        style={{ width: `${cycleMetrics.vaPct}%` }}
+                        className="h-full bg-emerald-500 flex items-center justify-center text-[11px] font-extrabold text-slate-950 transition-all duration-300 overflow-hidden px-1"
+                        title={`VA: ${cycleMetrics.vaPct}% (${formatCycleSeconds(cycleMetrics.vaSec)})`}
+                      >
+                        {cycleMetrics.vaPct >= 10 ? `VA ${cycleMetrics.vaPct}%` : ''}
+                      </div>
+                    )}
+                    {cycleMetrics.nvarPct > 0 && (
+                      <div
+                        style={{ width: `${cycleMetrics.nvarPct}%` }}
+                        className="h-full bg-amber-400 flex items-center justify-center text-[11px] font-extrabold text-slate-950 transition-all duration-300 overflow-hidden px-1"
+                        title={`NVAR: ${cycleMetrics.nvarPct}% (${formatCycleSeconds(cycleMetrics.nvarSec)})`}
+                      >
+                        {cycleMetrics.nvarPct >= 10 ? `NVAR ${cycleMetrics.nvarPct}%` : ''}
+                      </div>
+                    )}
+                    {cycleMetrics.nvaPct > 0 && (
+                      <div
+                        style={{ width: `${cycleMetrics.nvaPct}%` }}
+                        className="h-full bg-rose-600 flex items-center justify-center text-[11px] font-extrabold text-white transition-all duration-300 overflow-hidden px-1"
+                        title={`NVA: ${cycleMetrics.nvaPct}% (${formatCycleSeconds(cycleMetrics.nvaSec)})`}
+                      >
+                        {cycleMetrics.nvaPct >= 10 ? `NVA ${cycleMetrics.nvaPct}%` : ''}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 3-Column Legend Definition Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="bg-slate-950 border border-emerald-500/30 rounded-xl p-3 flex items-start gap-3">
+                  <span className="w-3 h-3 rounded-sm bg-emerald-500 shrink-0 mt-1" />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-emerald-400">
+                        VA — Value-Added Time
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-300 shrink-0">
+                        {cycleMetrics.vaPct}% • {formatCycleSeconds(cycleMetrics.vaSec)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-snug">
+                      Direct transformation matching Trainer standard
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-slate-950 border border-amber-400/30 rounded-xl p-3 flex items-start gap-3">
+                  <span className="w-3 h-3 rounded-sm bg-amber-400 shrink-0 mt-1" />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-amber-300">
+                        NVAR — Necessary Non-Value-Added
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-300 shrink-0">
+                        {cycleMetrics.nvarPct}% • {formatCycleSeconds(cycleMetrics.nvarSec)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-snug">
+                      Setup, inspection, reach &amp; minor adjustment
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-slate-950 border border-rose-500/30 rounded-xl p-3 flex items-start gap-3">
+                  <span className="w-3 h-3 rounded-sm bg-rose-600 shrink-0 mt-1" />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-rose-400">
+                        NVA — Non-Value-Added (Waste)
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-300 shrink-0">
+                        {cycleMetrics.nvaPct}% • {formatCycleSeconds(cycleMetrics.nvaSec)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-snug">
+                      Deviations, rework, mishandling &amp; idle delays
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* STEP-BY-STEP VA / NVAR / NVA BREAKDOWN */}
+            <section className="bg-slate-900/95 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <h2 className="text-sm sm:text-base font-extrabold tracking-wide text-white uppercase flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-cyan-400 shrink-0" />
+                  STEP-BY-STEP VA / NVAR / NVA BREAKDOWN
+                </h2>
+                <span className="px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300">
+                  {cycleMetrics.indexedSteps.length} / {PROCESS_STEPS.length} Steps Indexed
+                </span>
+              </div>
+
+              {cycleMetrics.indexedSteps.length === 0 ? (
+                <div className="bg-slate-950 border border-dashed border-slate-700 rounded-xl p-6 text-center text-xs sm:text-sm text-slate-400">
+                  No indexed steps yet. Upload Trainer &amp; Employee videos and start playback.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {cycleMetrics.indexedSteps.map((step) => (
+                    <div
+                      key={step.stepNumber}
+                      className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 sm:p-4 space-y-3"
+                    >
+                      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs sm:text-sm font-extrabold text-white">
+                              Step {step.stepNumber}: {step.stepName}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                                step.dominant === 'VA'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                  : step.dominant === 'NVAR'
+                                  ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                                  : 'bg-rose-600/25 text-rose-300 border border-rose-500/40'
+                              }`}
+                            >
+                              Primary: {step.dominant}
+                            </span>
+                          </div>
+                          {step.expectedAction && (
+                            <p className="text-[11px] text-slate-400 leading-snug">
+                              {step.expectedAction}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0">
+                          <span className="text-xs font-mono text-slate-300">
+                            {formatCycleSeconds(step.totalSec)} ({step.frames} frames)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveView('monitor');
+                              jumpToTime(step.firstTimeSec);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-[11px] font-bold border border-slate-700 transition"
+                          >
+                            Inspect <ArrowRight className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Step Segregated Progress Bar */}
+                      <div className="h-3 w-full bg-slate-900 rounded-full overflow-hidden flex border border-slate-800">
+                        {step.vaPct > 0 && (
+                          <div
+                            style={{ width: `${step.vaPct}%` }}
+                            className="h-full bg-emerald-500 transition-all duration-300"
+                          />
+                        )}
+                        {step.nvarPct > 0 && (
+                          <div
+                            style={{ width: `${step.nvarPct}%` }}
+                            className="h-full bg-amber-400 transition-all duration-300"
+                          />
+                        )}
+                        {step.nvaPct > 0 && (
+                          <div
+                            style={{ width: `${step.nvaPct}%` }}
+                            className="h-full bg-rose-600 transition-all duration-300"
+                          />
+                        )}
+                      </div>
+
+                      {/* Aligned VA / NVAR / NVA Step Metrics */}
+                      <div className="grid grid-cols-3 gap-2 text-[11px]">
+                        <div className="bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
+                          <span className="font-bold text-emerald-400">VA</span>
+                          <span className="font-mono text-slate-200">
+                            {step.vaPct}% ({formatCycleSeconds(step.vaSec)})
+                          </span>
+                        </div>
+                        <div className="bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
+                          <span className="font-bold text-amber-300">NVAR</span>
+                          <span className="font-mono text-slate-200">
+                            {step.nvarPct}% ({formatCycleSeconds(step.nvarSec)})
+                          </span>
+                        </div>
+                        <div className="bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
+                          <span className="font-bold text-rose-400">NVA</span>
+                          <span className="font-mono text-slate-200">
+                            {step.nvaPct}% ({formatCycleSeconds(step.nvaSec)})
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* =====================================================================
+            MAIN WORKSPACE: SIDE-BY-SIDE VIDEO PANELS + LIVE MISTAKE CALLOUT PANEL
+            (Kept mounted so uploaded videos & playback refs remain intact)
+           ===================================================================== */}
+        <div className={activeView === 'monitor' ? 'space-y-4' : 'hidden'}>
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
           {/* LEFT 8 COLS: TRAINER VS EMPLOYEE VIDEOS & INTERACTIVE TIMELINE */}
           <div className="xl:col-span-8 space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1380,13 +1963,12 @@ Respond in strict JSON:
                         width: `${currentFinding.pointerBox.w}%`,
                         height: `${currentFinding.pointerBox.h}%`,
                       }}
-                      className={`absolute border-2 rounded-md pointer-events-none transition-all duration-200 ${
-                        activeColor === 'RED'
+                      className={`absolute border-2 rounded-md pointer-events-none transition-all duration-200 ${activeColor === 'RED'
                           ? 'border-rose-500 bg-rose-500/15 shadow-[0_0_18px_rgba(244,63,94,0.65)]'
                           : activeColor === 'YELLOW'
-                          ? 'border-amber-400 bg-amber-400/15 shadow-[0_0_18px_rgba(251,191,36,0.55)]'
-                          : 'border-slate-300 bg-slate-500/20'
-                      }`}
+                            ? 'border-amber-400 bg-amber-400/15 shadow-[0_0_18px_rgba(251,191,36,0.55)]'
+                            : 'border-slate-300 bg-slate-500/20'
+                        }`}
                     >
                       {/* Corner Reticle Markers */}
                       <span className="absolute -top-1 -left-1 w-2.5 h-2.5 border-t-2 border-l-2 border-white" />
@@ -1396,15 +1978,13 @@ Respond in strict JSON:
 
                       {/* Floating Pointer Pill */}
                       <div
-                        className={`absolute max-w-[92%] truncate px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-extrabold shadow-md flex items-center gap-1 ${
-                          currentFinding.pointerBox.y < 18 ? 'top-1' : '-top-7'
-                        } ${currentFinding.pointerBox.x > 55 ? 'right-0' : 'left-0'} ${
-                          activeColor === 'RED'
+                        className={`absolute max-w-[92%] truncate px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-extrabold shadow-md flex items-center gap-1 ${currentFinding.pointerBox.y < 18 ? 'top-1' : '-top-7'
+                          } ${currentFinding.pointerBox.x > 55 ? 'right-0' : 'left-0'} ${activeColor === 'RED'
                             ? 'bg-rose-600 text-white'
                             : activeColor === 'YELLOW'
-                            ? 'bg-amber-400 text-slate-950'
-                            : 'bg-slate-700 text-white'
-                        }`}
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-slate-700 text-white'
+                          }`}
                       >
                         <Crosshair className="w-3 h-3 shrink-0" />
                         <span className="truncate">{currentFinding.pointerBox.label}</span>
@@ -1459,11 +2039,10 @@ Respond in strict JSON:
                       <button
                         key={r}
                         onClick={() => changeSpeed(r)}
-                        className={`px-3 sm:px-2.5 py-1.5 sm:py-1 rounded font-mono transition ${
-                          playbackRate === r
+                        className={`px-3 sm:px-2.5 py-1.5 sm:py-1 rounded font-mono transition ${playbackRate === r
                             ? 'bg-cyan-500 text-slate-950 font-bold'
                             : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
+                          }`}
                       >
                         {r}x
                       </button>
@@ -1515,9 +2094,8 @@ Respond in strict JSON:
                           e.stopPropagation();
                           jumpToTime(seg.startTime);
                         }}
-                        title={`${seg.finding.stepName} (${seg.startTime.toFixed(1)}s): ${
-                          seg.finding.mistakeHeadline
-                        }`}
+                        title={`${seg.finding.stepName} (${seg.startTime.toFixed(1)}s): ${seg.finding.mistakeHeadline
+                          }`}
                         className={`absolute top-0 bottom-0 border-r border-slate-950/50 transition-colors ${segTheme.timelineBar}`}
                       />
                     );
@@ -1592,13 +2170,12 @@ Respond in strict JSON:
                         return (
                           <li key={idx} className="leading-snug flex items-start gap-1.5">
                             <span
-                              className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
-                                isMismatchPt
-                                  ? 'bg-rose-600 text-white'
-                                  : isOkPt
-                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                                  : 'bg-slate-700 text-slate-200'
-                              }`}
+                                className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${isMismatchPt
+                                    ? 'bg-rose-600 text-white'
+                                    : isOkPt
+                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                      : 'bg-slate-700 text-slate-200'
+                                  }`}
                             >
                               {isMismatchPt ? 'MISMATCH' : isOkPt ? 'OK' : 'INFO'}
                             </span>
@@ -1847,6 +2424,7 @@ Respond in strict JSON:
             )}
           </section>
         )}
+        </div>
 
         {showKeyModal && (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1921,3 +2499,4 @@ Respond in strict JSON:
     </div>
   );
 }
+
