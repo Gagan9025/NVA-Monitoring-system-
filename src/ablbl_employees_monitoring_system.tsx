@@ -22,6 +22,7 @@ import {
   BarChart3,
   Clock,
   Layers,
+  Printer,
   KeyRound,
   X,
 } from 'lucide-react';
@@ -1299,8 +1300,46 @@ Respond in strict JSON:
   const activeColor = currentFinding?.color || 'GREY';
   const theme = STATUS_THEMES[activeColor];
 
+  const handleExportPdf = useCallback(() => {
+    if (isPlaying) {
+      if (trainerVideoRef.current) trainerVideoRef.current.pause();
+      if (employeeVideoRef.current) employeeVideoRef.current.pause();
+      lastCycleSampleTimeRef.current = null;
+      setIsPlaying(false);
+    }
+
+    const previousTitle = document.title;
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    document.title = `NVA-Monitoring-Report-${dateStamp}`;
+
+    const restoreTitle = () => {
+      document.title = previousTitle;
+      window.removeEventListener('afterprint', restoreTitle);
+    };
+    window.addEventListener('afterprint', restoreTitle);
+
+    window.setTimeout(() => {
+      window.print();
+      window.setTimeout(restoreTitle, 1000);
+    }, 80);
+  }, [isPlaying]);
+
+  const generatedTimestamp = useMemo(
+    () =>
+      new Date().toLocaleString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    // Recompute when report metrics update so the PDF header timestamp is fresh
+    [cycleMetrics.totalFrames, mistakeHistory.length, activeView]
+  );
+
   return (
-    <div className="relative min-h-screen bg-slate-950 text-slate-100 p-2.5 sm:p-4 lg:p-5 font-sans overflow-x-hidden">
+    <>
+    <div className="print:hidden relative min-h-screen bg-slate-950 text-slate-100 p-2.5 sm:p-4 lg:p-5 font-sans overflow-x-hidden">
       {/* Subtle Centered Brand Watermark Background across Main Screen */}
       <div className="fixed inset-0 pointer-events-none z-0 flex items-center justify-center overflow-hidden">
         <div className="absolute w-[320px] h-[320px] sm:w-[620px] sm:h-[620px] rounded-full bg-amber-600/10 blur-[100px] sm:blur-[140px]" />
@@ -1402,6 +1441,16 @@ Respond in strict JSON:
             >
               <FileText className="w-3.5 h-3.5 shrink-0 text-amber-400" />
               <span className="truncate">Summary ({mistakeHistory.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 border border-emerald-400 transition shadow"
+              title="Export aligned A4 PDF report"
+            >
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Export PDF</span>
             </button>
           </div>
         </header>
@@ -1584,14 +1633,24 @@ Respond in strict JSON:
                     Proportional breakdown of operator time during video inspection
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveView('monitor')}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold transition shrink-0 shadow"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  Back to Live Video Monitor
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleExportPdf}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold transition shadow"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Export PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('monitor')}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold transition shadow"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Back to Live Video Monitor
+                  </button>
+                </div>
               </div>
 
               {cycleMetrics.totalFrames === 0 ? (
@@ -2329,12 +2388,22 @@ Respond in strict JSON:
                   Click any row below to jump both videos straight to the mistake frame
                 </p>
               </div>
-              <button
-                onClick={() => setShowFinalReport(false)}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
-              >
-                Close Summary
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportPdf}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold transition"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Export PDF
+                </button>
+                <button
+                  onClick={() => setShowFinalReport(false)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+                >
+                  Close Summary
+                </button>
+              </div>
             </div>
 
             {mistakeHistory.length === 0 ? (
@@ -2497,6 +2566,360 @@ Respond in strict JSON:
         )}
       </div>
     </div>
+
+    {/* =======================================================================
+        PRINT-ONLY ALIGNED A4 PDF REPORT
+       ======================================================================= */}
+    <div className="hidden print:block bg-white text-slate-900 w-full font-sans text-[11px] leading-snug">
+      {/* Report Header */}
+      <div className="flex items-center justify-between gap-4 border-b-2 border-slate-900 pb-3 mb-4 pdf-avoid-break">
+        <div className="flex items-center gap-3">
+          <div className="p-1 border border-slate-300 rounded-md bg-white shrink-0">
+            <AdityaBirlaLogo className="w-12 h-12" />
+          </div>
+          <div>
+            <h1 className="text-lg font-black tracking-tight text-slate-950">
+              NVA-Monitoring system — Process &amp; Cycle Time Report
+            </h1>
+            <p className="text-[11px] text-slate-600">
+              SOP Compliance, Ergonomics, VA / NVAR / NVA Segregation &amp; Mistake Audit
+            </p>
+          </div>
+        </div>
+        <div className="text-right text-[10px] text-slate-600 space-y-0.5 shrink-0 font-mono">
+          <div>Generated: {generatedTimestamp}</div>
+          <div>
+            Video Duration: {formatCycleSeconds(empDuration)} ({playbackRate}x)
+          </div>
+          <div>
+            Analysed: {formatCycleSeconds(cycleMetrics.totalSec)} ({cycleMetrics.totalFrames} frames)
+          </div>
+        </div>
+      </div>
+
+      {/* Working Conditions Strip */}
+      <div className="grid grid-cols-3 gap-2.5 mb-4 pdf-avoid-break">
+        <div className="border border-slate-300 rounded-lg p-2.5 bg-slate-50">
+          <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            Visibility &amp; Light
+          </div>
+          <div className="text-[11px] font-bold text-slate-900 mt-0.5">
+            {currentFinding?.workingConditions?.lighting || 'Good Working Condition'}
+          </div>
+        </div>
+        <div className="border border-slate-300 rounded-lg p-2.5 bg-slate-50">
+          <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            Ergonomics
+          </div>
+          <div className="text-[11px] font-bold text-slate-900 mt-0.5">
+            {currentFinding?.workingConditions?.ergonomics || 'Balanced'}
+          </div>
+        </div>
+        <div className="border border-slate-300 rounded-lg p-2.5 bg-slate-50">
+          <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            Safety / QC
+          </div>
+          <div className="text-[11px] font-bold text-slate-900 mt-0.5">
+            {currentFinding?.workingConditions?.safety || 'Verified'}
+          </div>
+        </div>
+      </div>
+
+      {/* 4-Column Aligned KPI Summary */}
+      <div className="grid grid-cols-4 gap-2.5 mb-4 pdf-avoid-break">
+        <div className="border border-emerald-300 bg-emerald-50/50 rounded-lg p-3 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9px] font-extrabold uppercase text-emerald-800">
+              Value-Added Time (VA)
+            </span>
+            <span className="text-[10px] font-mono font-bold text-emerald-800">
+              {formatCycleSeconds(cycleMetrics.vaSec)}
+            </span>
+          </div>
+          <div className="text-2xl font-black font-mono text-slate-950 tabular-nums">
+            {cycleMetrics.vaPct}%
+          </div>
+          <div className="h-1.5 w-full bg-emerald-100 rounded-full overflow-hidden">
+            <div className="h-full bg-emerald-600" style={{ width: `${cycleMetrics.vaPct}%` }} />
+          </div>
+          <p className="text-[9px] text-slate-600">Exact match with Trainer standard</p>
+        </div>
+
+        <div className="border border-amber-300 bg-amber-50/50 rounded-lg p-3 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9px] font-extrabold uppercase text-amber-800">
+              Necessary NVA (NVAR)
+            </span>
+            <span className="text-[10px] font-mono font-bold text-amber-800">
+              {formatCycleSeconds(cycleMetrics.nvarSec)}
+            </span>
+          </div>
+          <div className="text-2xl font-black font-mono text-slate-950 tabular-nums">
+            {cycleMetrics.nvarPct}%
+          </div>
+          <div className="h-1.5 w-full bg-amber-100 rounded-full overflow-hidden">
+            <div className="h-full bg-amber-500" style={{ width: `${cycleMetrics.nvarPct}%` }} />
+          </div>
+          <p className="text-[9px] text-slate-600">Handling, reach &amp; setup adjustments</p>
+        </div>
+
+        <div className="border border-rose-300 bg-rose-50/50 rounded-lg p-3 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9px] font-extrabold uppercase text-rose-800">
+              Non-Value-Added (NVA)
+            </span>
+            <span className="text-[10px] font-mono font-bold text-rose-800">
+              {formatCycleSeconds(cycleMetrics.nvaSec)}
+            </span>
+          </div>
+          <div className="text-2xl font-black font-mono text-slate-950 tabular-nums">
+            {cycleMetrics.nvaPct}%
+          </div>
+          <div className="h-1.5 w-full bg-rose-100 rounded-full overflow-hidden">
+            <div className="h-full bg-rose-600" style={{ width: `${cycleMetrics.nvaPct}%` }} />
+          </div>
+          <p className="text-[9px] text-slate-600">Mistakes, creasing &amp; deviations</p>
+        </div>
+
+        <div className="border border-cyan-300 bg-cyan-50/50 rounded-lg p-3 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9px] font-extrabold uppercase text-cyan-900">
+              Trainer Match Score
+            </span>
+            <span className="text-[10px] font-mono font-bold text-cyan-900">
+              {cycleMetrics.totalFrames} fr
+            </span>
+          </div>
+          <div className="text-2xl font-black font-mono text-slate-950 tabular-nums">
+            {cycleMetrics.trainerMatchScore}%
+          </div>
+          <div className="h-1.5 w-full bg-cyan-100 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-cyan-600"
+              style={{ width: `${cycleMetrics.trainerMatchScore}%` }}
+            />
+          </div>
+          <p className="text-[9px] text-slate-600 font-mono">
+            Cycle: {formatCycleSeconds(cycleMetrics.totalSec)} ({cycleMetrics.totalFrames} frames)
+          </p>
+        </div>
+      </div>
+
+      {/* Cycle Time Segregation Bar & Legend */}
+      <div className="border border-slate-300 rounded-lg p-3.5 mb-4 space-y-2.5 pdf-avoid-break">
+        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+          <div>
+            <h2 className="text-xs font-extrabold uppercase tracking-wide text-slate-950">
+              Cycle Time Segregation (VA vs. NVAR vs. NVA Waste)
+            </h2>
+            <p className="text-[10px] text-slate-600">
+              Proportional breakdown of operator time during video inspection
+            </p>
+          </div>
+          <span className="text-[10px] font-mono font-bold text-slate-700">
+            Total: {formatCycleSeconds(cycleMetrics.totalSec)}
+          </span>
+        </div>
+
+        {cycleMetrics.totalFrames === 0 ? (
+          <div className="border border-dashed border-slate-300 rounded p-3 text-center text-[10px] text-slate-500">
+            No playback frames analyzed yet. Start video playback in Live Video Monitor to populate segregation data.
+          </div>
+        ) : (
+          <div className="h-6 w-full bg-slate-100 rounded border border-slate-300 overflow-hidden flex">
+            {cycleMetrics.vaPct > 0 && (
+              <div
+                style={{ width: `${cycleMetrics.vaPct}%` }}
+                className="h-full bg-emerald-500 flex items-center justify-center text-[10px] font-extrabold text-white"
+              >
+                {cycleMetrics.vaPct >= 10 ? `VA ${cycleMetrics.vaPct}%` : ''}
+              </div>
+            )}
+            {cycleMetrics.nvarPct > 0 && (
+              <div
+                style={{ width: `${cycleMetrics.nvarPct}%` }}
+                className="h-full bg-amber-400 flex items-center justify-center text-[10px] font-extrabold text-slate-950"
+              >
+                {cycleMetrics.nvarPct >= 10 ? `NVAR ${cycleMetrics.nvarPct}%` : ''}
+              </div>
+            )}
+            {cycleMetrics.nvaPct > 0 && (
+              <div
+                style={{ width: `${cycleMetrics.nvaPct}%` }}
+                className="h-full bg-rose-600 flex items-center justify-center text-[10px] font-extrabold text-white"
+              >
+                {cycleMetrics.nvaPct >= 10 ? `NVA ${cycleMetrics.nvaPct}%` : ''}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-3 gap-2 text-[10px]">
+          <div className="border border-slate-200 rounded p-2 bg-slate-50">
+            <div className="font-bold text-emerald-800">
+              VA — Value-Added ({cycleMetrics.vaPct}% • {formatCycleSeconds(cycleMetrics.vaSec)})
+            </div>
+            <div className="text-slate-600 mt-0.5">
+              Direct transformation matching Trainer standard
+            </div>
+          </div>
+          <div className="border border-slate-200 rounded p-2 bg-slate-50">
+            <div className="font-bold text-amber-800">
+              NVAR — Necessary NVA ({cycleMetrics.nvarPct}% • {formatCycleSeconds(cycleMetrics.nvarSec)})
+            </div>
+            <div className="text-slate-600 mt-0.5">
+              Setup, inspection, reach &amp; minor adjustment
+            </div>
+          </div>
+          <div className="border border-slate-200 rounded p-2 bg-slate-50">
+            <div className="font-bold text-rose-800">
+              NVA — Waste ({cycleMetrics.nvaPct}% • {formatCycleSeconds(cycleMetrics.nvaSec)})
+            </div>
+            <div className="text-slate-600 mt-0.5">
+              Deviations, rework, mishandling &amp; idle delays
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Step-by-Step VA / NVAR / NVA Breakdown Table */}
+      <div className="border border-slate-300 rounded-lg p-3.5 mb-4 pdf-avoid-break">
+        <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-2.5">
+          <h2 className="text-xs font-extrabold uppercase tracking-wide text-slate-950">
+            Step-by-Step VA / NVAR / NVA Breakdown
+          </h2>
+          <span className="text-[10px] font-mono text-slate-600">
+            {cycleMetrics.indexedSteps.length} / {PROCESS_STEPS.length} Steps Indexed
+          </span>
+        </div>
+
+        {cycleMetrics.indexedSteps.length === 0 ? (
+          <p className="text-[10px] text-slate-500 py-2 text-center">
+            No indexed steps yet. Upload Trainer &amp; Employee videos and start playback.
+          </p>
+        ) : (
+          <table className="w-full border-collapse text-[10px]">
+            <thead>
+              <tr className="bg-slate-100 border-b border-slate-300 text-slate-700">
+                <th className="py-1.5 px-2 text-left font-extrabold">Process Step</th>
+                <th className="py-1.5 px-2 text-right font-extrabold w-16">Frames</th>
+                <th className="py-1.5 px-2 text-right font-extrabold w-20">Cycle Time</th>
+                <th className="py-1.5 px-2 text-right font-extrabold w-24 text-emerald-800">VA</th>
+                <th className="py-1.5 px-2 text-right font-extrabold w-24 text-amber-800">NVAR</th>
+                <th className="py-1.5 px-2 text-right font-extrabold w-24 text-rose-800">NVA</th>
+                <th className="py-1.5 px-2 text-center font-extrabold w-20">Primary</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {cycleMetrics.indexedSteps.map((step) => (
+                <tr key={step.stepNumber} className="pdf-avoid-break">
+                  <td className="py-2 px-2 align-top">
+                    <div className="font-bold text-slate-900">
+                      Step {step.stepNumber}: {step.stepName}
+                    </div>
+                    {step.expectedAction && (
+                      <div className="text-[9px] text-slate-500 mt-0.5">{step.expectedAction}</div>
+                    )}
+                  </td>
+                  <td className="py-2 px-2 text-right font-mono align-top">{step.frames}</td>
+                  <td className="py-2 px-2 text-right font-mono font-bold align-top">
+                    {formatCycleSeconds(step.totalSec)}
+                  </td>
+                  <td className="py-2 px-2 text-right font-mono text-emerald-800 align-top">
+                    {step.vaPct}% ({formatCycleSeconds(step.vaSec)})
+                  </td>
+                  <td className="py-2 px-2 text-right font-mono text-amber-800 align-top">
+                    {step.nvarPct}% ({formatCycleSeconds(step.nvarSec)})
+                  </td>
+                  <td className="py-2 px-2 text-right font-mono text-rose-800 align-top">
+                    {step.nvaPct}% ({formatCycleSeconds(step.nvaSec)})
+                  </td>
+                  <td className="py-2 px-2 text-center align-top">
+                    <span
+                      className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
+                        step.dominant === 'VA'
+                          ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                          : step.dominant === 'NVAR'
+                          ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                          : 'bg-rose-100 text-rose-900 border border-rose-300'
+                      }`}
+                    >
+                      {step.dominant}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* Detected Mistakes Audit Summary Table */}
+      <div className="border border-slate-300 rounded-lg p-3.5 mb-4">
+        <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-2.5">
+          <h2 className="text-xs font-extrabold uppercase tracking-wide text-slate-950">
+            Audit Summary — Detected Deviations &amp; Mistakes
+          </h2>
+          <span className="text-[10px] font-mono text-slate-600">
+            {mistakeHistory.length} issue{mistakeHistory.length === 1 ? '' : 's'} logged
+          </span>
+        </div>
+
+        {mistakeHistory.length === 0 ? (
+          <p className="text-[10px] text-slate-500 py-2 text-center">
+            No mistakes or deviations recorded for this inspection cycle.
+          </p>
+        ) : (
+          <table className="w-full border-collapse text-[10px]">
+            <thead>
+              <tr className="bg-slate-100 border-b border-slate-300 text-slate-700">
+                <th className="py-1.5 px-2 text-left font-extrabold w-16">Time</th>
+                <th className="py-1.5 px-2 text-center font-extrabold w-16">Severity</th>
+                <th className="py-1.5 px-2 text-left font-extrabold w-28">Process Step</th>
+                <th className="py-1.5 px-2 text-left font-extrabold w-28">Category</th>
+                <th className="py-1.5 px-2 text-left font-extrabold">Observed Deviation</th>
+                <th className="py-1.5 px-2 text-left font-extrabold">Standard Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {mistakeHistory.map((item) => (
+                <tr key={item.id} className="pdf-avoid-break">
+                  <td className="py-2 px-2 font-mono font-bold text-slate-900 align-top">
+                    {item.employeeTime.toFixed(1)}s
+                  </td>
+                  <td className="py-2 px-2 text-center align-top">
+                    <span
+                      className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
+                        item.color === 'RED'
+                          ? 'bg-rose-100 text-rose-900 border border-rose-300'
+                          : 'bg-amber-100 text-amber-900 border border-amber-300'
+                      }`}
+                    >
+                      {item.color}
+                    </span>
+                  </td>
+                  <td className="py-2 px-2 font-semibold text-slate-900 align-top">
+                    {item.stepNumber}. {item.stepName}
+                  </td>
+                  <td className="py-2 px-2 font-bold text-slate-800 align-top">
+                    {item.mismatchCategory || item.mistakeHeadline}
+                  </td>
+                  <td className="py-2 px-2 text-slate-700 align-top">{item.exactObservation}</td>
+                  <td className="py-2 px-2 text-emerald-900 align-top">{item.expectedAction}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* Report Footer */}
+      <div className="border-t border-slate-300 pt-2 flex items-center justify-between text-[9px] text-slate-500">
+        <span>NVA-Monitoring system • Process Compliance, Ergonomics &amp; Mismatch Detection</span>
+        <span>A4 Formatted Export</span>
+      </div>
+    </div>
+    </>
   );
 }
 
