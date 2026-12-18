@@ -149,32 +149,102 @@ function formatSec(sec: number): string {
   return Number.isInteger(rounded) ? `${Math.round(rounded)}s` : `${rounded.toFixed(1)}s`;
 }
 
-async function loadImageAsDataUrl(src?: string): Promise<string | null> {
-  if (!src) return null;
+function drawImgElementToPngDataUrl(img: HTMLImageElement): string | null {
+  try {
+    const w = img.naturalWidth || img.width || 232;
+    const h = img.naturalHeight || img.height || 232;
+    if (w <= 0 || h <= 0) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
+async function blobToDataUrl(blob: Blob): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        resolve(typeof reader.result === 'string' ? reader.result : null);
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function loadViaImageTag(url: string): Promise<string | null> {
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth || 128;
-        canvas.height = img.naturalHeight || 128;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(null);
-          return;
-        }
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0);
-        resolve(canvas.toDataURL('image/png'));
-      } catch {
-        resolve(null);
-      }
-    };
+    img.onload = () => resolve(drawImgElementToPngDataUrl(img));
     img.onerror = () => resolve(null);
-    img.src = src;
+    img.src = url;
   });
+}
+
+async function loadImageAsDataUrl(src?: string): Promise<string | null> {
+  const candidates = Array.from(new Set([src, '/logo.png'].filter((v): v is string => Boolean(v))));
+  if (candidates.length === 0) return null;
+
+  for (const candidate of candidates) {
+    if (candidate.startsWith('data:image/png') || candidate.startsWith('data:image/jpeg')) {
+      return candidate;
+    }
+  }
+
+  // 1. Reuse already-loaded same-origin logo <img> in the DOM if available
+  if (typeof document !== 'undefined') {
+    const domImgs = Array.from(document.querySelectorAll('img'));
+    for (const imgEl of domImgs) {
+      if (
+        imgEl.complete &&
+        imgEl.naturalWidth > 0 &&
+        (candidates.some((c) => imgEl.src.includes(c) || imgEl.getAttribute('src') === c) ||
+          /logo/i.test(imgEl.alt || ''))
+      ) {
+        const dataUrl = drawImgElementToPngDataUrl(imgEl);
+        if (dataUrl) return dataUrl;
+      }
+    }
+  }
+
+  // 2. Fetch directly as Blob -> Data URL (avoids crossOrigin cache conflicts)
+  for (const candidate of candidates) {
+    try {
+      const res = await fetch(candidate, { cache: 'force-cache' });
+      if (res.ok) {
+        const blob = await res.blob();
+        const rawDataUrl = await blobToDataUrl(blob);
+        if (rawDataUrl) {
+          if (rawDataUrl.startsWith('data:image/png') || rawDataUrl.startsWith('data:image/jpeg')) {
+            return rawDataUrl;
+          }
+          const converted = await loadViaImageTag(rawDataUrl);
+          if (converted) return converted;
+        }
+      }
+    } catch {
+      // Try next candidate or Image fallback
+    }
+  }
+
+  // 3. Fallback: direct <img> load without crossOrigin attribute
+  for (const candidate of candidates) {
+    const dataUrl = await loadViaImageTag(candidate);
+    if (dataUrl) return dataUrl;
+  }
+
+  return null;
 }
 
 function ensureSpace(doc: jsPDF, currentY: number, neededHeight: number, topMargin = 14): number {
@@ -228,12 +298,18 @@ export async function downloadMonitoringPdfReport(payload: PdfReportPayload): Pr
   doc.roundedRect(margin, y, contentW, 24, 2, 2, 'FD');
 
   let textLeft = margin + 4;
+  const logoFormat = logoDataUrl?.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG';
   if (logoDataUrl) {
-    doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(220, 38, 38);
-    doc.roundedRect(margin + 3.5, y + 3, 18, 18, 1.5, 1.5, 'FD');
-    doc.addImage(logoDataUrl, 'PNG', margin + 4.5, y + 4, 16, 16);
-    textLeft = margin + 24.5;
+    try {
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(220, 38, 38);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(margin + 3, y + 2, 20, 20, 1.5, 1.5, 'FD');
+      doc.addImage(logoDataUrl, logoFormat, margin + 4, y + 3, 18, 18);
+      textLeft = margin + 26;
+    } catch {
+      textLeft = margin + 4;
+    }
   }
 
   doc.setFont('helvetica', 'bold');
@@ -921,7 +997,7 @@ export async function downloadMonitoringPdfReport(payload: PdfReportPayload): Pr
   }
 
   // ---------------------------------------------------------------------------
-  // 9. RUNNING FOOTER WITH PAGE NUMBERS ON ALL PAGES
+  // 9. RUNNING FOOTER WITH LOGO & PAGE NUMBERS ON ALL PAGES
   // ---------------------------------------------------------------------------
   const pageCount = doc.getNumberOfPages();
   for (let p = 1; p <= pageCount; p++) {
@@ -930,15 +1006,25 @@ export async function downloadMonitoringPdfReport(payload: PdfReportPayload): Pr
     doc.setLineWidth(0.25);
     doc.line(margin, pageHeight - 12, pageWidth - margin, pageHeight - 12);
 
+    let footerTextX = margin;
+    if (logoDataUrl) {
+      try {
+        doc.addImage(logoDataUrl, logoFormat, margin, pageHeight - 10.2, 4.5, 4.5);
+        footerTextX = margin + 6;
+      } catch {
+        footerTextX = margin;
+      }
+    }
+
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139);
     doc.text(
       'NVA-Monitoring system | Process Compliance, Ergonomics & Cycle Time Report',
-      margin,
-      pageHeight - 7.5
+      footerTextX,
+      pageHeight - 7.3
     );
-    doc.text(`Page ${p} of ${pageCount}`, pageWidth - margin, pageHeight - 7.5, { align: 'right' });
+    doc.text(`Page ${p} of ${pageCount}`, pageWidth - margin, pageHeight - 7.3, { align: 'right' });
   }
 
   const dateStamp = new Date().toISOString().slice(0, 10);
